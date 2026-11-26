@@ -534,6 +534,97 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
   }
 });
 
+/**
+ * [GET] /api/rooms/mine
+ * Tra ve cac phong ma nguoi dung dang la thanh vien.
+ */
+app.get('/api/rooms/mine', verifyJwtToken, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  if (!req.user?.id) {
+    res.status(401).json({ success: false, message: 'Phien dang nhap khong hop le.' });
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  const userSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { headers: { Authorization: authHeader || '' } },
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+
+  try {
+    const { data: memberships, error: membershipError } = await userSupabase
+      .from('room_players')
+      .select('room_id')
+      .eq('player_id', req.user.id);
+
+    if (membershipError) {
+      res.status(500).json({
+        success: false,
+        message: `Khong the tai danh sach phong: ${membershipError.message}`
+      });
+      return;
+    }
+
+    const roomIds = Array.from(new Set((memberships || [])
+      .map((membership) => membership.room_id)
+      .filter((roomId): roomId is string => typeof roomId === 'string')));
+
+    if (roomIds.length === 0) {
+      res.status(200).json({ success: true, data: [] });
+      return;
+    }
+
+    const [{ data: rooms, error: roomsError }, { data: players, error: playersError }] = await Promise.all([
+      userSupabase
+        .from('rooms')
+        .select('id, room_code, host_id, max_players, status, created_at')
+        .in('id', roomIds)
+        .neq('status', 'finished'),
+      userSupabase
+        .from('room_players')
+        .select('room_id')
+        .in('room_id', roomIds)
+    ]);
+
+    if (roomsError) {
+      res.status(500).json({
+        success: false,
+        message: `Khong the tai thong tin phong: ${roomsError.message}`
+      });
+      return;
+    }
+    if (playersError) {
+      res.status(500).json({
+        success: false,
+        message: `Khong the dem nguoi choi: ${playersError.message}`
+      });
+      return;
+    }
+
+    const playerCounts = new Map<string, number>();
+    for (const player of players || []) {
+      if (typeof player.room_id !== 'string') continue;
+      playerCounts.set(player.room_id, (playerCounts.get(player.room_id) || 0) + 1);
+    }
+
+    const data = (rooms || [])
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .map((room) => ({
+        id: room.id,
+        roomCode: room.room_code,
+        hostId: room.host_id,
+        maxPlayers: room.max_players,
+        status: String(room.status || 'waiting').toUpperCase(),
+        playerCount: playerCounts.get(room.id) || 0,
+        isMember: true
+      }));
+
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    console.error('[Room List Error]:', error);
+    res.status(500).json({ success: false, message: 'Loi may chu khi tai danh sach phong.' });
+  }
+});
+
 
 // ============================================================================
 // 5. KHỞI CHẠY HTTP SERVER VÀ LẮNG NGHE PORT
