@@ -114,9 +114,18 @@ function shuffledDeck(): number[] {
 
 export function createGame(players: GamePlayer[], deck = shuffledDeck()): TienLenGame {
   if (players.length < 2 || players.length > 4) throw new Error('A game requires two to four players.');
+  const cards = [...deck];
+  const dealtCardCount = players.length * 13;
+  const threeOfSpadesIndex = cards.indexOf(0);
+  if (threeOfSpadesIndex < 0) throw new Error('The deck must contain the three of spades.');
+  if (threeOfSpadesIndex >= dealtCardCount) {
+    const swapIndex = randomInt(dealtCardCount);
+    [cards[swapIndex], cards[threeOfSpadesIndex]] = [cards[threeOfSpadesIndex], cards[swapIndex]];
+  }
+
   const hands = new Map<string, number[]>();
   players.forEach((player, index) => {
-    hands.set(player.id, [...deck.slice(index * 13, index * 13 + 13)].sort((a, b) => a - b));
+    hands.set(player.id, [...cards.slice(index * 13, index * 13 + 13)].sort((a, b) => a - b));
   });
   const firstPlayer = players.findIndex((player) => hands.get(player.id)?.includes(0));
   if (firstPlayer < 0) throw new Error('The deck must contain the three of spades.');

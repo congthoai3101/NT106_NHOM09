@@ -124,7 +124,8 @@ Hệ thống dự kiến hỗ trợ:
 - **Xem thành viên:** Hiển thị danh sách thành viên và trạng thái sẵn sàng.
 - **Sẵn sàng:** Người chơi thông báo đã sẵn sàng.
 - **Bắt đầu ván:** Chỉ chủ phòng được yêu cầu bắt đầu; server kiểm tra điều kiện trước khi xử lý.
-- **Rời phòng:** Người chơi gửi yêu cầu rời phòng.
+- **Mời người chơi ra:** Chỉ chủ phòng được mời thành viên khác ra khi phòng đang chờ; server xóa membership và đồng bộ danh sách thành viên.
+- **Rời phòng:** Người chơi xác nhận trước khi gửi yêu cầu rời. Server xóa phòng khi không còn người chơi kết nối hoặc đang trong thời gian khôi phục; các membership trong `room_players` được dọn theo khóa ngoại cascade. Mất kết nối tạm thời vẫn được xử lý riêng theo thời gian khôi phục.
 - **Quay về sảnh:** Chỉ đổi màn hình; client vẫn giữ kết nối và tư cách thành viên trong phòng.
 - **Cập nhật phòng:** Server gửi thông báo khi thành viên hoặc trạng thái phòng thay đổi.
 
@@ -155,6 +156,7 @@ Server chỉ cho phép bắt đầu khi:
 Trạng thái sẵn sàng được lưu trong `room_players.is_ready`. Server chỉ phát thông báo thay đổi sau khi cập nhật thành công, và khi người chơi kết nối lại sẽ gửi trạng thái đã lưu thay vì mặc định là chưa sẵn sàng. Server cũng kiểm tra trạng thái sẵn sàng và kết nối hiện tại của từng người trước khi bắt đầu.
 
 Khi các điều kiện được đáp ứng, server chuyển phòng sang trạng thái `PLAYING`, tạo ván mới, chia bài và thông báo cho các client.
+Ở chế độ 2 người, chỉ 26 lá được chia; server phải bảo đảm lá 3 Bích nằm trong 26 lá đó trước khi xác định người đi đầu.
 
 ### 4.5. Quy trình tạo và tham gia phòng
 
@@ -235,6 +237,7 @@ Theo quy tắc dự kiến của dự án:
 | ROOM05 | Bắt đầu khi chưa đủ người hoặc chưa sẵn sàng | Server không bắt đầu ván. |
 | GAME01 | Client đánh bài đúng lượt và hợp lệ | Server cập nhật ván và đồng bộ trạng thái. |
 | GAME02 | Client đánh bài sai lượt | Server từ chối và giữ nguyên trạng thái. |
+| GAME03 | Bắt đầu ván 2 người khi 3 Bích nằm ngoài 26 lá đầu của bộ bài đã xáo | Server chia 3 Bích cho một người và bắt đầu ván. |
 | NET03 | Client mất kết nối giữa ván | Server xử lý theo quy tắc của chế độ chơi. |
 | NET04 | Nhiều thông điệp đến liên tiếp | Server phân tách và xử lý đúng từng thông điệp. |
 

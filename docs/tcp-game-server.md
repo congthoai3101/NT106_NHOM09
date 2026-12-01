@@ -79,9 +79,47 @@ with check (player_id = (select auth.uid())::text);
 create policy "users leave own rooms"
 on public.room_players for delete to authenticated
 using (player_id = (select auth.uid())::text);
+
+create policy "hosts kick room members while waiting"
+on public.room_players for delete to authenticated
+using (
+  exists (
+    select 1
+    from public.rooms
+    where rooms.id = room_players.room_id
+      and rooms.host_id = (select auth.uid())::text
+      and rooms.status = 'waiting'
+  )
+);
+
+-- Chạy npm run db:push trước để tạo chat_logs từ prisma/schema.prisma.
+alter table public.chat_logs enable row level security;
+
+create policy "room members read chat logs"
+on public.chat_logs for select to authenticated
+using (
+  exists (
+    select 1
+    from public.room_players
+    where room_players.room_id = chat_logs.room_id
+      and room_players.player_id = (select auth.uid())::text
+  )
+);
+
+create policy "room members send chat logs"
+on public.chat_logs for insert to authenticated
+with check (
+  sender_id = (select auth.uid())::text
+  and exists (
+    select 1
+    from public.room_players
+    where room_players.room_id = chat_logs.room_id
+      and room_players.player_id = (select auth.uid())::text
+  )
+);
 ```
 
-Bật RLS cho các bảng nếu dự án yêu cầu RLS. Bảo đảm `rooms.room_code` có unique index và `room_players` có primary key/unique constraint trên `(room_id, player_id)`. Các ràng buộc này ngăn mã phòng trùng và thành viên trùng ở tầng DB.
+Bật RLS cho các bảng nếu dự án yêu cầu RLS. Policy chat chỉ cho phép thành viên phòng đọc và thêm tin nhắn với `sender_id` của chính họ. Policy host kick chỉ cho phép chủ phòng xóa membership khi phòng đang chờ; người chơi vẫn có thể tự rời phòng bằng policy riêng. Bảo đảm `rooms.room_code` có unique index và `room_players` có primary key/unique constraint trên `(room_id, player_id)`. Các ràng buộc này ngăn mã phòng trùng và thành viên trùng ở tầng DB.
 
 ## Chạy và kiểm thử
 
@@ -89,7 +127,7 @@ Bật RLS cho các bảng nếu dự án yêu cầu RLS. Bảo đảm `rooms.roo
 2. Mở cổng TCP `GAME_TCP_PORT` trong firewall/security group. Nếu dùng firewall trên VPS Ubuntu, ví dụ `sudo ufw allow 6000/tcp`. Không mở cổng Supabase/PostgreSQL ra Internet cho client.
 3. Đặt API sau HTTPS và cấu hình `API_BASE_URL`; đặt `GAME_TCP_HOST` thành DNS/IP public của TCP server, cùng cổng và TLS tương ứng.
 4. Trên cả hai máy, cài ứng dụng và cấu hình cùng `API_BASE_URL`, `GAME_TCP_HOST`, `GAME_TCP_PORT`, `GAME_TCP_TLS`. Đăng nhập hai tài khoản khác nhau.
-5. Máy 1 tạo phòng, chia sẻ mã phòng; máy 2 nhập mã trong sảnh và chọn **Tham gia phòng**. Máy 2 chọn **Sẵn sàng**, chủ phòng bấm **Bắt đầu ván**.
+5. Máy 1 tạo phòng, chia sẻ mã phòng; máy 2 nhập mã trong sảnh và chọn **Tham gia phòng**. Máy 2 chọn **Sẵn sàng**, chủ phòng bấm **Bắt đầu ván**. Khi phòng đang chờ, kiểm tra chủ phòng có thể **Mời ra** thành viên khác và cả hai client nhận đúng trạng thái mới.
 6. Kiểm tra từ hai mạng khác nhau (ví dụ VPS và mạng di động), không chỉ hai máy chung Wi-Fi. Theo dõi log TCP/API và xác nhận hai client nhận sự kiện tham gia, chia bài và lượt đánh.
 
 Kiểm thử cục bộ: `npm test`; kiểm tra kiểu/build: `npm run build`. Không thể chứng minh kết nối Internet thực tế nếu chưa cấu hình VPS, DNS/chứng thư TLS và firewall public.
@@ -97,6 +135,6 @@ Kiểm thử cục bộ: `npm test`; kiểm tra kiểu/build: `npm run build`. K
 ## Giới hạn hiện tại
 
 - Server dùng một instance và bộ nhớ tiến trình cho trạng thái ván; restart sẽ làm mất ván đang chạy. Cơ chế reconnect 30 giây chỉ hoạt động khi cùng tiến trình còn sống.
-- Hỗ trợ đấu 2 hoặc 4 người; người mất kết nối được 30 giây để vào lại và tự bỏ lượt sau 15 giây nếu đang đến lượt và nước bỏ hợp lệ. Chưa có bot, chat, voice, persist trận đấu/điểm hoặc turn timeout chung cho người đang kết nối.
+- Hỗ trợ đấu 2 hoặc 4 người; người mất kết nối được 30 giây để vào lại và tự bỏ lượt sau 15 giây nếu đang đến lượt và nước bỏ hợp lệ. Chat phòng đã lưu tối đa 50 tin gần nhất khi tải lịch sử; chưa có bot, voice, persist trận đấu/điểm hoặc turn timeout chung cho người đang kết nối.
 - Tổ hợp bài, lượt đầu 3 Bích, quyền sở hữu bài, chặt heo cơ bản, bỏ lượt, vòng mới và chia bài được xác minh ở server.
 - Bảng dữ liệu hiện không lưu tên phòng hoặc quyền riêng tư; không dùng lựa chọn này làm kiểm soát truy cập.

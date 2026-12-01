@@ -98,7 +98,14 @@ app.on('before-quit', () => {
 ipcMain.handle('game:join-room', async (event, roomCode: unknown, accessToken: unknown) => {
   if (!isTrustedSender(event.sender)) throw new Error('Untrusted IPC sender.');
   if (typeof roomCode !== 'string' || typeof accessToken !== 'string') throw new Error('Dữ liệu tham gia phòng không hợp lệ.');
-  return getGameClient().joinRoom(roomCode, accessToken);
+  try {
+    return await getGameClient().joinRoom(roomCode, accessToken);
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể tham gia phòng.'
+    };
+  }
 });
 
 ipcMain.handle('game:update-token', (event, accessToken: unknown) => {
@@ -116,6 +123,20 @@ ipcMain.handle('game:ready', async (event, isReady: unknown) => {
 ipcMain.handle('game:start', async (event) => {
   if (!isTrustedSender(event.sender)) throw new Error('Untrusted IPC sender.');
   return getGameClient().startGame();
+});
+
+ipcMain.handle('game:kick-player', async (event, playerId: unknown) => {
+  if (!isTrustedSender(event.sender)) throw new Error('Untrusted IPC sender.');
+  if (typeof playerId !== 'string' || !playerId) throw new Error('Người chơi cần mời ra không hợp lệ.');
+  return getGameClient().kickPlayer(playerId);
+});
+
+ipcMain.handle('game:chat-message', async (event, message: unknown) => {
+  if (!isTrustedSender(event.sender)) throw new Error('Untrusted IPC sender.');
+  if (typeof message !== 'string' || !message.trim() || message.trim().length > 500) {
+    throw new Error('Tin nhắn phải có từ 1 đến 500 ký tự.');
+  }
+  return getGameClient().sendChatMessage(message.trim());
 });
 
 ipcMain.handle('game:play-cards', async (event, cards: unknown) => {

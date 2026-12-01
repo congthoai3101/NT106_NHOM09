@@ -2,8 +2,9 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import * as dotenv from 'dotenv';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { startTcpGameServer } from './game/tcpGameServer';
+import { createGameHistory } from './game/gameHistory';
 import { error } from 'node:console';
 import { constants } from 'node:buffer';
 
@@ -140,6 +141,7 @@ app.post('/api/auth/register', async (req: Request, res: Response): Promise<void
       password,
       options: {
         data: {
+          username,
           display_name: username,
           avatar_url: avatarUrl || 'avatar_chibi_boy'
         }
@@ -151,27 +153,6 @@ app.post('/api/auth/register', async (req: Request, res: Response): Promise<void
         success: false,
         message: authError?.message || 'Đăng ký tài khoản thất bại',
         error: authError
-      });
-      return;
-    }
-
-    const userId = authData.user.id;
-
-    // Bước 3: Lưu hồ sơ người chơi vào bảng public.profiles trong PostgreSQL
-    const { error: profileError } = await supabase
-      .from('profiles')
-      .upsert({
-        id: userId,
-        username: username,
-        avatar_url: avatarUrl || 'avatar_chibi_boy',
-        created_at: new Date().toISOString()
-      });
-
-    if (profileError) {
-      console.warn('[Warning]: Lỗi lưu profile người chơi:', profileError.message);
-      res.status(500).json({
-        success: false,
-        message: 'Tài khoản đã được tạo nhưng không thể lưu hồ sơ người chơi.'
       });
       return;
     }
@@ -475,18 +456,20 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
     auth: { persistSession: false, autoRefreshToken: false }
   });
   const roomId = randomUUID();
-  const roomCode = randomBytes(4).toString('hex').toUpperCase();
+  const roomCode = randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const createdAt = new Date().toISOString();
   let roomCreated = false;
 
   try {
     const { error: roomError } = await userSupabase.from('rooms').insert({
       id: roomId,
       room_code: roomCode,
+      name: roomName,
       host_id: req.user.id,
       mode: maxPlayers === 2 ? '2p' : '4p',
       max_players: maxPlayers,
       status: 'waiting',
-      created_at: new Date().toISOString()
+      created_at: createdAt
     });
 
     if (roomError) {
@@ -501,7 +484,7 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
     const { error: playerError } = await userSupabase.from('room_players').insert({
       room_id: roomId,
       player_id: req.user.id,
-      joined_at: new Date().toISOString(),
+      joined_at: createdAt,
       is_ready: true
     });
 
@@ -517,6 +500,19 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
       return;
     }
 
+    const hostUsername = typeof req.user.user_metadata?.username === 'string'
+      ? req.user.user_metadata.username
+      : String(req.user.email || 'Người chơi').split('@')[0];
+    await createGameHistory(userSupabase, {
+      id: roomId,
+      roomCode,
+      roomName,
+      ownerId: req.user.id,
+      mode: maxPlayers === 2 ? '2p' : '4p',
+      maxPlayers,
+      createdAt
+    }, hostUsername);
+
     res.status(201).json({
       success: true,
       message: 'Tạo phòng thành công.',
@@ -524,6 +520,10 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
     });
   } catch (error) {
     if (roomCreated) {
+      const { error: historyRollbackError } = await userSupabase.from('game_sessions').delete().eq('id', roomId);
+      if (historyRollbackError) {
+        console.error('[Room History Rollback Error]:', historyRollbackError.message);
+      }
       const { error: rollbackError } = await userSupabase.from('rooms').delete().eq('id', roomId);
       if (rollbackError) {
         console.error('[Room Create Rollback Error]:', rollbackError.message);
@@ -531,6 +531,77 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
     }
     console.error('[Room Create Error]:', error);
     res.status(500).json({ success: false, message: 'Lỗi máy chủ khi tạo phòng.' });
+  }
+});
+
+app.get('/api/history/mine', verifyJwtToken, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  if (!req.user?.id) {
+    res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ.' });
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  const userSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { headers: { Authorization: authHeader || '' } },
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+
+  try {
+    const { data: playerHistory, error: playerError } = await userSupabase
+      .from('game_session_players')
+      .select('session_id, status, placement, joined_at')
+      .eq('player_id', req.user.id)
+      .order('joined_at', { ascending: false })
+      .limit(100);
+
+    if (playerError) {
+      res.status(500).json({ success: false, message: `Không thể tải lịch sử: ${playerError.message}` });
+      return;
+    }
+
+    const sessionIds = Array.from(new Set((playerHistory || [])
+      .map((player) => player.session_id)
+      .filter((id): id is string => typeof id === 'string')));
+    if (sessionIds.length === 0) {
+      res.status(200).json({ success: true, data: [] });
+      return;
+    }
+
+    const { data: sessions, error: sessionsError } = await userSupabase
+      .from('game_sessions')
+      .select('id, room_code, room_name, mode, max_players, status, created_at, started_at, ended_at')
+      .in('id', sessionIds);
+
+    if (sessionsError) {
+      res.status(500).json({ success: false, message: `Không thể tải kết quả trận: ${sessionsError.message}` });
+      return;
+    }
+
+    const playerBySession = new Map((playerHistory || []).map((player) => [player.session_id, player]));
+    const sessionById = new Map((sessions || []).map((session) => [session.id, session]));
+    const history = sessionIds.flatMap((id) => {
+      const session = sessionById.get(id);
+      const player = playerBySession.get(id);
+      if (!session || !player) return [];
+      return [{
+        id: session.id,
+        roomCode: session.room_code,
+        roomName: session.room_name,
+        mode: session.mode,
+        maxPlayers: session.max_players,
+        status: session.status,
+        createdAt: session.created_at,
+        startedAt: session.started_at,
+        endedAt: session.ended_at,
+        resultStatus: player.status,
+        placement: player.placement
+      }];
+    });
+
+    res.status(200).json({ success: true, data: history });
+  } catch (error) {
+    console.error('[Match History Error]:', error);
+    res.status(500).json({ success: false, message: 'Lỗi máy chủ khi tải lịch sử trận.' });
   }
 });
 
@@ -576,7 +647,7 @@ app.get('/api/rooms/mine', verifyJwtToken, async (req: AuthenticatedRequest, res
     const [{ data: rooms, error: roomsError }, { data: players, error: playersError }] = await Promise.all([
       userSupabase
         .from('rooms')
-        .select('id, room_code, host_id, max_players, status, created_at')
+        .select('id, room_code, name, host_id, max_players, status, created_at')
         .in('id', roomIds)
         .neq('status', 'finished'),
       userSupabase
@@ -611,6 +682,7 @@ app.get('/api/rooms/mine', verifyJwtToken, async (req: AuthenticatedRequest, res
       .map((room) => ({
         id: room.id,
         roomCode: room.room_code,
+        name: typeof room.name === 'string' ? room.name : null,
         hostId: room.host_id,
         maxPlayers: room.max_players,
         status: String(room.status || 'waiting').toUpperCase(),
