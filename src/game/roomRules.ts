@@ -23,7 +23,7 @@ export function getRoomJoinError(input: {
   playerId: string;
   activeOtherRoom?: boolean;
 }): { errorCode: number; message: string } | null {
-  if (!input.roomExists) return { errorCode: 2001, message: 'Không tìm thấy phòng chơi.' };
+  if (!input.roomExists) return { errorCode: 2001, message: 'Không tìm thấy phòng.' };
   if (input.activeOtherRoom) return { errorCode: 2005, message: 'Bạn đang ở trong một phòng khác.' };
   if (input.roomStatus !== 'waiting') return { errorCode: 2001, message: 'Phòng không còn nhận người chơi.' };
   const memberIds = input.memberIds || [];

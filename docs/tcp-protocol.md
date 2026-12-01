@@ -121,6 +121,9 @@ $$\text{CardID} = (\text{RankID} \times 4) + \text{SuitID}$$
 | `2012` | `PLAYER_READY_BC` | Server ➔ Broadcast | Cập nhật trạng thái sẵn sàng của người chơi |
 | `2013` | `START_GAME_REQ` | Client (Host) ➔ Server | Chủ phòng bấm bắt đầu ván bài |
 | `2014` | `START_GAME_RES` | Server ➔ Client (Host) | Phản hồi lỗi nếu chưa đủ điều kiện |
+| `2015` | `KICK_PLAYER_REQ` | Client (Host) ➔ Server | Chủ phòng mời thành viên ra khi phòng đang chờ |
+| `2016` | `KICK_PLAYER_RES` | Server ➔ Client (Host) | Kết quả mời thành viên ra |
+| `2017` | `ROOM_PLAYER_KICKED_BC` | Server ➔ Client bị mời ra | Thông báo thành viên bị mời ra và xóa trạng thái phòng ở client |
 | **Dải 3000s** | **VÒNG ĐỜI VÁN BÀI** | | |
 | `3001` | `GAME_DEAL_CARDS_BC` | Server ➔ Client (Riêng)| Gửi 13 lá bài cho riêng client sở hữu |
 | `3003` | `GAME_TURN_NOTIFY_BC` | Server ➔ Broadcast | Thông báo lượt đánh và thời gian chờ (15s) |
@@ -138,6 +141,7 @@ $$\text{CardID} = (\text{RankID} \times 4) + \text{SuitID}$$
 | `4002` | `CHAT_MSG_BC` | Server ➔ Broadcast | Phát tán tin nhắn tới mọi người trong phòng |
 | `4003` | `VOICE_SIGNAL_REQ` | Client ➔ Server | Gửi gói tin báo hiệu WebRTC SDP/Candidate |
 | `4004` | `VOICE_SIGNAL_BC` | Server ➔ Client khác | Chuyển tiếp tín hiệu thoại WebRTC |
+| `4005` | `CHAT_MSG_RES` | Server ➔ Client gửi yêu cầu | Xác nhận tin nhắn đã được lưu hoặc trả lỗi |
 | `4999` | `SYSTEM_ERROR_NOTIFY`| Server ➔ Client | Báo lỗi hệ thống hoặc ngắt kết nối cưỡng bức |
 
 ---
@@ -203,6 +207,15 @@ $$\text{CardID} = (\text{RankID} \times 4) + \text{SuitID}$$
 }
 ```
 
+#### Mời người chơi ra (`OpCode 2015: KICK_PLAYER_REQ`):
+```json
+{
+  "playerId": "player_uuid_4567"
+}
+```
+
+Chỉ chủ phòng được mời người khác ra và chỉ khi phòng đang chờ. Server xóa membership tương ứng khỏi `room_players`, cập nhật trạng thái runtime, rồi gửi `ROOM_USER_LEFT_BC` tới các thành viên còn lại. Người bị mời nhận `ROOM_PLAYER_KICKED_BC`; không thể mời chủ phòng hoặc người không thuộc phòng.
+
 ---
 
 ### 5.3. Bắt đầu Ván & Chia bài (Core Gameplay)
@@ -261,6 +274,15 @@ $$\text{CardID} = (\text{RankID} \times 4) + \text{SuitID}$$
   "message": "Tất cả đối thủ đã bỏ lượt. Vòng mới bắt đầu!"
 }
 ```
+
+#### Chat phòng (`OpCode 4001: CHAT_MSG_REQ`):
+```json
+{
+  "message": "Xin chào mọi người!"
+}
+```
+
+Server chỉ nhận tin nhắn từ thành viên đang kết nối trong phòng, giới hạn 500 ký tự và lưu vào `chat_logs`. `CHAT_MSG_RES` xác nhận kết quả cho người gửi; `CHAT_MSG_BC` phát tin nhắn gồm `id`, `senderId`, `username`, `message` và `sentAt` cho thành viên trong phòng. 50 tin gần nhất được trả trong `room.chatHistory` của `JOIN_ROOM_RES` và `RECONNECT_RES`.
 
 ---
 
@@ -374,6 +396,7 @@ Mọi phản hồi thất bại hoặc thông báo lỗi từ máy chủ đều 
 | **3006** | `ERR_CANNOT_PASS_NEW_ROUND`| Người mở đầu vòng mới bắt buộc phải ra bài, không được bỏ lượt |
 | **3007** | `ERR_TURN_TIMEOUT` | Hết thời gian chờ lượt đánh (15 giây) |
 | **4001** | `ERR_CHAT_SPAM` | Tần suất gửi tin nhắn chat quá nhanh |
+| **4002** | `ERR_INVALID_CHAT_MESSAGE` | Tin nhắn rỗng hoặc dài hơn 500 ký tự |
 | **5000** | `ERR_INTERNAL_SERVER` | Lỗi ngoại lệ nội bộ của máy chủ game |
 
 ---

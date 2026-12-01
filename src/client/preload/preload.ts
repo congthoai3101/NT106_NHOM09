@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('electronAuth', {
   },
   createRoom: (name: string, maxPlayers: number) => RoomService.createRoom(name, maxPlayers),
   listMyRooms: () => RoomService.listMyRooms(),
+  listMyHistory: () => RoomService.listMyHistory(),
   joinGameRoom: (roomCode: string) => {
     const accessToken = authStore.getState().session?.access_token;
     if (!accessToken) return Promise.reject(new Error('Phiên đăng nhập đã hết hạn.'));
@@ -31,6 +32,8 @@ contextBridge.exposeInMainWorld('electronAuth', {
   updateGameToken: (accessToken: string) => ipcRenderer.invoke('game:update-token', accessToken),
   setGameReady: (isReady: boolean) => ipcRenderer.invoke('game:ready', isReady),
   startGame: () => ipcRenderer.invoke('game:start'),
+  kickGamePlayer: (playerId: string) => ipcRenderer.invoke('game:kick-player', playerId),
+  sendRoomChatMessage: (message: string) => ipcRenderer.invoke('game:chat-message', message),
   playCards: (cards: number[]) => ipcRenderer.invoke('game:play-cards', cards),
   passTurn: () => ipcRenderer.invoke('game:pass'),
   leaveGameRoom: () => ipcRenderer.invoke('game:leave'),

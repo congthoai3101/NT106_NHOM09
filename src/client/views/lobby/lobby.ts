@@ -7,18 +7,30 @@ interface RoomPlayerView {
   connected?: boolean;
 }
 
+interface RoomChatMessageView {
+  id: string;
+  senderId: string;
+  username: string;
+  message: string;
+  sentAt: string;
+}
+
 interface RoomView {
   id: string;
   roomCode: string;
+  name?: string;
   hostId: string;
   maxPlayers: number;
   status: string;
   players: RoomPlayerView[];
+  chatHistory?: RoomChatMessageView[];
+  chatHistoryError?: string;
 }
 
 interface PlayerRoomView {
   id: string;
   roomCode: string;
+  name?: string | null;
   hostId: string;
   maxPlayers: number;
   status: string;
@@ -26,11 +38,32 @@ interface PlayerRoomView {
   isMember: boolean;
 }
 
+interface MatchHistoryView {
+  id: string;
+  roomCode: string;
+  roomName: string | null;
+  mode: string;
+  maxPlayers: number;
+  status: string;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  resultStatus: string;
+  placement: number | null;
+}
+
 const cardRanks = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
 const cardSuits = ['♠', '♣', '♦', '♥'];
 
 document.addEventListener('DOMContentLoaded', () => {
-  const toast = document.getElementById('toast') as HTMLDivElement;
+  const sidebar = document.getElementById('appSidebar') as HTMLElement;
+  const friendsPanel = document.getElementById('friendsPanel') as HTMLElement;
+  const sidebarToggle = document.getElementById('sidebarToggle') as HTMLButtonElement;
+  const friendsPanelToggle = document.getElementById('friendsPanelToggle') as HTMLButtonElement;
+  const toastContainer = document.getElementById('toastContainer') as HTMLDivElement;
+  const toastTemplate = document.getElementById('toastTemplate') as HTMLTemplateElement;
+  const gameCountdown = document.getElementById('gameCountdown') as HTMLDivElement;
+  const gameCountdownNumber = document.getElementById('gameCountdownNumber') as HTMLElement;
   const friendSearch = document.getElementById('friendSearch') as HTMLInputElement;
   const roomGrid = document.getElementById('roomGrid')!;
   const emptyState = document.getElementById('emptyState')!;
@@ -44,8 +77,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const filters = Array.from(document.querySelectorAll<HTMLButtonElement>('.filter-chip'));
   const featureStage = document.getElementById('featureStage') as HTMLDivElement;
   const mainContent = document.querySelector<HTMLElement>('.main-content')!;
+  const historyList = document.getElementById('historyList') as HTMLDivElement;
+  const refreshHistoryButton = document.getElementById('refreshHistoryButton') as HTMLButtonElement;
   const roomCapacity = document.getElementById('roomCapacity') as HTMLSelectElement;
   const roomModeDescription = document.getElementById('roomModeDescription') as HTMLElement;
+  const createRoomModal = document.getElementById('createRoomModal') as HTMLDivElement;
   const waitingSeats = document.querySelector<HTMLElement>('.waiting-seats');
   const featureScreens = Array.from(document.querySelectorAll<HTMLElement>('[data-screen]'));
   const roomClosedBanner = document.getElementById('roomClosedBanner') as HTMLDivElement;
@@ -55,11 +91,77 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentRoom: RoomView | null = null;
   let currentUserId = '';
   let roomListLoadedFor = '';
+  let historyLoadPending = false;
+  let roomChatMessages: RoomChatMessageView[] = [];
+  let chatSendPending = false;
   let myCards: number[] = [];
   let selectedCards = new Set<number>();
   let currentTurnPlayerId = '';
   let playerCardCounts: Record<string, number> = {};
-  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let readyReminderActive = false;
+  let gameCountdownTimer: ReturnType<typeof setInterval> | undefined;
+
+  function showGameCountdown(seconds: number): void {
+    if (gameCountdownTimer) clearInterval(gameCountdownTimer);
+    let remaining = seconds;
+    function renderCountdownNumber(): void {
+      gameCountdownNumber.textContent = String(remaining);
+      gameCountdownNumber.setAttribute('aria-label', String(remaining));
+      gameCountdownNumber.classList.remove('tick');
+      void gameCountdownNumber.offsetWidth;
+      gameCountdownNumber.classList.add('tick');
+    }
+
+    renderCountdownNumber();
+    gameCountdown.style.setProperty('--countdown-duration', `${seconds}s`);
+    gameCountdown.hidden = false;
+    gameCountdown.classList.remove('countdown-running');
+    void gameCountdown.offsetWidth;
+    gameCountdown.classList.add('countdown-running');
+    gameCountdownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        renderCountdownNumber();
+        return;
+      }
+
+      if (gameCountdownTimer) clearInterval(gameCountdownTimer);
+      gameCountdownTimer = undefined;
+      gameCountdown.hidden = true;
+    }, 1000);
+  }
+
+  function hideGameCountdown(): void {
+    if (gameCountdownTimer) clearInterval(gameCountdownTimer);
+    gameCountdownTimer = undefined;
+    gameCountdown.classList.remove('countdown-running');
+    gameCountdown.hidden = true;
+  }
+
+  function setPanelCollapsed(panel: 'sidebar' | 'friends', collapsed: boolean, persist = true): void {
+    const isSidebar = panel === 'sidebar';
+    const element = isSidebar ? sidebar : friendsPanel;
+    const button = isSidebar ? sidebarToggle : friendsPanelToggle;
+    const bodyClass = isSidebar ? 'sidebar-collapsed' : 'friends-collapsed';
+    const panelName = isSidebar ? 'thanh điều hướng' : 'cột bạn bè';
+    document.body.classList.toggle(bodyClass, collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    const action = isSidebar
+      ? collapsed ? 'Mở rộng' : 'Thu gọn'
+      : collapsed ? 'Mở' : 'Đóng';
+    button.setAttribute('aria-label', `${action} ${panelName}`);
+    button.title = `${action} ${panelName}`;
+    if (persist) localStorage.setItem(`lobby.${panel}Collapsed`, String(collapsed));
+  }
+
+  setPanelCollapsed('sidebar', localStorage.getItem('lobby.sidebarCollapsed') === 'true', false);
+  setPanelCollapsed('friends', localStorage.getItem('lobby.friendsCollapsed') !== 'false', false);
+  sidebarToggle.addEventListener('click', () => {
+    setPanelCollapsed('sidebar', !document.body.classList.contains('sidebar-collapsed'));
+  });
+  friendsPanelToggle.addEventListener('click', () => {
+    setPanelCollapsed('friends', !document.body.classList.contains('friends-collapsed'));
+  });
 
   function redirectToLogin(): void {
     window.location.replace('../auth/auth.html');
@@ -71,10 +173,92 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function showToast(message: string): void {
-    toast.textContent = message;
-    toast.classList.add('visible');
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('visible'), 2600);
+    const toast = document.importNode(toastTemplate.content, true).firstElementChild;
+    if (!(toast instanceof HTMLDivElement)) throw new Error('Không thể tạo thông báo.');
+
+    const toastMessage = toast.querySelector<HTMLParagraphElement>('.toast-message');
+    const dismissButton = toast.querySelector<HTMLButtonElement>('.toast-dismiss');
+    if (!toastMessage || !dismissButton) throw new Error('Mẫu thông báo không hợp lệ.');
+
+    toastMessage.textContent = message;
+    let dismissed = false;
+    let toastTimer: ReturnType<typeof setTimeout>;
+    const dismissToast = (): void => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(toastTimer);
+      toast.classList.remove('visible');
+      setTimeout(() => toast.remove(), 200);
+    };
+
+    dismissButton.addEventListener('click', dismissToast);
+    toastContainer.append(toast);
+    requestAnimationFrame(() => toast.classList.add('visible'));
+    toastTimer = setTimeout(dismissToast, 4000);
+  }
+
+  function isRoomChatMessage(value: unknown): value is RoomChatMessageView {
+    if (!value || typeof value !== 'object') return false;
+    const message = value as Partial<RoomChatMessageView>;
+    return typeof message.id === 'string' &&
+      typeof message.senderId === 'string' &&
+      typeof message.username === 'string' &&
+      typeof message.message === 'string' &&
+      typeof message.sentAt === 'string';
+  }
+
+  function renderChatMessages(): void {
+    const container = document.getElementById('chatMessages');
+    const input = document.getElementById('chatMessageInput') as HTMLInputElement | null;
+    const sendButton = document.getElementById('chatSendButton') as HTMLButtonElement | null;
+    if (!container || !input || !sendButton) return;
+
+    const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 40;
+    container.replaceChildren();
+    if (!roomChatMessages.length) {
+      const empty = document.createElement('p');
+      empty.className = 'chat-empty';
+      empty.textContent = currentRoom ? 'Chưa có tin nhắn. Hãy bắt đầu trò chuyện.' : 'Vào phòng để trò chuyện.';
+      container.append(empty);
+    } else {
+      for (const chatMessage of roomChatMessages) {
+        const row = document.createElement('article');
+        row.className = `chat-message${chatMessage.senderId === currentUserId ? ' own-message' : ''}`;
+        const meta = document.createElement('div');
+        meta.className = 'chat-message-meta';
+        const author = document.createElement('strong');
+        author.textContent = chatMessage.username;
+        const time = document.createElement('time');
+        const sentAt = new Date(chatMessage.sentAt);
+        time.dateTime = chatMessage.sentAt;
+        time.textContent = Number.isNaN(sentAt.getTime())
+          ? ''
+          : sentAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+        const text = document.createElement('p');
+        text.textContent = chatMessage.message;
+        meta.append(author, time);
+        row.append(meta, text);
+        container.append(row);
+      }
+    }
+
+    input.disabled = !currentRoom;
+    sendButton.disabled = !currentRoom || chatSendPending;
+    if (wasNearBottom || roomChatMessages.length <= 1) container.scrollTop = container.scrollHeight;
+  }
+
+  function setChatHistory(value: unknown): void {
+    roomChatMessages = Array.isArray(value)
+      ? value.filter(isRoomChatMessage).slice(-50)
+      : [];
+    renderChatMessages();
+  }
+
+  function appendRoomChatMessage(value: unknown): void {
+    if (!currentRoom || !isRoomChatMessage(value) || roomChatMessages.some((message) => message.id === value.id)) return;
+    roomChatMessages.push(value);
+    if (roomChatMessages.length > 100) roomChatMessages.shift();
+    renderChatMessages();
   }
 
   let roomClosedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -105,10 +289,131 @@ document.addEventListener('DOMContentLoaded', () => {
       screen.hidden = screen.dataset.screen !== screenName;
     });
 
-    const activeNav = screenName === 'leaderboard' ? 'Bảng xếp hạng' : 'Sảnh chơi';
+    const activeNav = screenName === 'leaderboard'
+      ? 'Bảng xếp hạng'
+      : screenName === 'history'
+        ? 'Lịch sử'
+        : 'Sảnh chơi';
     document.querySelectorAll<HTMLButtonElement>('.nav-item').forEach((item) => {
       item.classList.toggle('active', item.dataset.nav === activeNav);
     });
+    if (screenName === 'history') void refreshMatchHistory();
+  }
+
+  function renderHistoryState(title: string, message = ''): void {
+    const state = document.createElement('div');
+    state.className = 'history-state';
+    const heading = document.createElement('strong');
+    heading.textContent = title;
+    state.append(heading);
+    if (message) {
+      const description = document.createElement('p');
+      description.textContent = message;
+      state.append(description);
+    }
+    historyList.replaceChildren(state);
+  }
+
+  function formatHistoryStatus(entry: MatchHistoryView): { label: string; key: string; rank: string } {
+    const placementLabels = ['Về nhất', 'Về nhì', 'Về ba', 'Về tư'];
+    const placementLabel = Number.isInteger(entry.placement) &&
+      entry.placement !== null &&
+      entry.placement >= 1 &&
+      entry.placement <= entry.maxPlayers
+      ? placementLabels[entry.placement - 1]
+      : '';
+
+    if (entry.resultStatus === 'LEFT') {
+      return { label: 'Đã rời phòng', key: 'LEFT', rank: '—' };
+    }
+    if (entry.resultStatus === 'CANCELLED' || entry.status === 'CANCELLED') {
+      return { label: 'Phòng bị hủy', key: 'CANCELLED', rank: '—' };
+    }
+    if (entry.resultStatus === 'FORFEIT') {
+      return { label: 'Thua · Bỏ cuộc', key: 'FORFEIT', rank: placementLabel || '—' };
+    }
+    if (entry.resultStatus === 'FINISHED' || entry.status === 'COMPLETED') {
+      if (entry.placement === 1) {
+        return { label: 'Thắng', key: 'WIN', rank: placementLabel || 'Về nhất' };
+      }
+      if (placementLabel) {
+        return { label: 'Thua', key: 'LOSS', rank: placementLabel };
+      }
+      return { label: 'Đã kết thúc', key: 'FINISHED', rank: '—' };
+    }
+    if (entry.status === 'PLAYING') {
+      return { label: 'Đang diễn ra', key: 'PLAYING', rank: '—' };
+    }
+    return { label: 'Đang chờ', key: 'WAITING', rank: '—' };
+  }
+
+  function renderMatchHistory(entries: MatchHistoryView[]): void {
+    if (entries.length === 0) {
+      renderHistoryState('Chưa có lịch sử trận đấu', 'Kết quả và các lần rời phòng sẽ được lưu tại đây.');
+      return;
+    }
+
+    const cards = entries.map((entry) => {
+      const card = document.createElement('article');
+      card.className = 'history-card';
+      const details = document.createElement('div');
+      const title = document.createElement('h2');
+      const roomName = typeof entry.roomName === 'string' ? entry.roomName.trim() : '';
+      title.textContent = roomName || `Phòng ${entry.roomCode}`;
+      const playerCount = document.createElement('p');
+      playerCount.className = 'history-player-count';
+      playerCount.textContent = `${entry.maxPlayers} người chơi`;
+      details.append(title, playerCount);
+
+      const roomCode = document.createElement('p');
+      roomCode.className = 'history-room-code';
+      roomCode.textContent = entry.roomCode;
+      const result = document.createElement('div');
+      result.className = 'history-card-result';
+      const formattedStatus = formatHistoryStatus(entry);
+      card.dataset.status = formattedStatus.key;
+      result.dataset.status = formattedStatus.key;
+      const resultLabel = document.createElement('strong');
+      resultLabel.className = 'history-status';
+      resultLabel.dataset.status = formattedStatus.key;
+      resultLabel.textContent = formattedStatus.label;
+      result.append(resultLabel);
+
+      const rank = document.createElement('p');
+      rank.className = 'history-rank';
+      rank.textContent = formattedStatus.rank;
+
+      const playedAt = document.createElement('time');
+      playedAt.className = 'history-played-at';
+      playedAt.dateTime = entry.endedAt || entry.startedAt || entry.createdAt;
+      const timestamp = new Date(playedAt.dateTime);
+      playedAt.textContent = Number.isNaN(timestamp.getTime())
+        ? 'Không rõ'
+        : timestamp.toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
+      card.append(details, roomCode, result, rank, playedAt);
+      return card;
+    });
+    historyList.replaceChildren(...cards);
+  }
+
+  async function refreshMatchHistory(): Promise<void> {
+    if (historyLoadPending) return;
+    historyLoadPending = true;
+    refreshHistoryButton.disabled = true;
+    renderHistoryState('Đang tải lịch sử...');
+    try {
+      if (!window.electronAuth) throw new Error('Không thể kết nối dịch vụ lịch sử.');
+      const history = await window.electronAuth.listMyHistory();
+      renderMatchHistory(history);
+    } catch (error) {
+      renderHistoryState(
+        'Không thể tải lịch sử',
+        error instanceof Error ? error.message : 'Vui lòng thử lại sau.'
+      );
+    } finally {
+      historyLoadPending = false;
+      refreshHistoryButton.disabled = false;
+    }
   }
 
   function updateRoomModePreview(): void {
@@ -173,7 +478,9 @@ document.addEventListener('DOMContentLoaded', () => {
     for (let index = 0; index < currentRoom.maxPlayers; index++) {
       const player = currentRoom.players[index];
       const seat = document.createElement('div');
-      seat.className = `waiting-seat${player?.id === currentRoom.hostId ? ' host-seat' : ''}`;
+      seat.className = `waiting-seat${player ? ' occupied-seat' : ''}${player?.id === currentRoom.hostId ? ' host-seat' : ''}`;
+      if (player && player.connected === false) seat.classList.add('disconnected-seat');
+      else if (player) seat.classList.add(player.isReady ? 'ready-seat' : 'not-ready-seat');
       const avatar = document.createElement('div');
       avatar.className = 'waiting-avatar';
       if (player?.avatarUrl) {
@@ -182,40 +489,75 @@ document.addEventListener('DOMContentLoaded', () => {
         image.alt = '';
         avatar.append(image);
       } else {
-        avatar.textContent = player ? player.username.slice(0, 1).toLocaleUpperCase('vi') : '＋';
+        avatar.textContent = player ? player.username.slice(0, 1).toLocaleUpperCase('vi') : '+';
       }
       const name = document.createElement('strong');
-      name.textContent = player?.username || 'Chờ người chơi';
-      const detail = document.createElement('small');
-      detail.textContent = player
-        ? player.connected === false ? 'Mất kết nối'
-          : player.id === currentRoom.hostId ? 'Chủ phòng' : player.isReady ? 'Sẵn sàng' : 'Đang chờ'
-        : `Vị trí ${index + 1}`;
-      seat.append(avatar, name, detail);
+      name.textContent = player?.username || 'Chỗ trống';
+      seat.append(avatar, name);
+      if (player) {
+        const detail = document.createElement('small');
+        detail.textContent = player.connected === false
+          ? 'Mất kết nối'
+          : player.isReady ? 'Sẵn sàng' : 'Chưa sẵn sàng';
+        seat.append(detail);
+      }
       if (player?.id === currentRoom.hostId) {
-        const check = document.createElement('span');
-        check.className = 'seat-check';
-        check.textContent = '✓';
-        seat.append(check);
+        const badge = document.createElement('span');
+        badge.className = 'seat-host-badge';
+        badge.textContent = 'CHỦ';
+        badge.setAttribute('aria-label', 'Chủ phòng');
+        seat.append(badge);
+      } else if (player && currentRoom.hostId === currentUserId && currentRoom.status === 'WAITING') {
+        const kickButton = document.createElement('button');
+        kickButton.type = 'button';
+        kickButton.className = 'seat-kick';
+        kickButton.textContent = 'Mời ra';
+        kickButton.setAttribute('aria-label', `Mời ${player.username} ra khỏi phòng`);
+        kickButton.addEventListener('click', () => {
+          if (!window.confirm(`Mời ${player.username} ra khỏi phòng?`)) return;
+          kickButton.disabled = true;
+          void window.electronAuth!.kickGamePlayer(player.id)
+            .then((result) => {
+              if (result.success !== true) showToast(String(result.message || 'Không thể mời người chơi ra.'));
+            })
+            .catch((error) => showToast(error instanceof Error ? error.message : 'Không thể mời người chơi ra.'))
+            .finally(() => { kickButton.disabled = false; });
+        });
+        seat.append(kickButton);
       }
       waitingSeatsElement.append(seat);
     }
 
-    document.getElementById('previewRoomName')!.textContent = currentRoom.roomCode;
+    document.getElementById('waitingRoomName')!.textContent = currentRoom.name || `Phòng ${currentRoom.roomCode}`;
     document.getElementById('roomCodeText')!.textContent = currentRoom.roomCode;
     document.getElementById('roomStatusText')!.textContent = currentRoom.status === 'PLAYING'
       ? 'Đang chơi'
       : currentRoom.status === 'FINISHED' ? 'Đã kết thúc' : 'Đang chờ';
-    document.getElementById('roomWaitingHint')!.textContent =
-      `${currentRoom.players.length}/${currentRoom.maxPlayers} người chơi · Chia sẻ mã phòng để mời bạn`;
+    const roundNumber = document.getElementById('gameRoundNumber')!;
+    const roundStatus = document.getElementById('gameRoundStatus')!;
+    const allPlayersReady = currentRoom.players.length === currentRoom.maxPlayers &&
+      currentRoom.players.every((player) => player.isReady && player.connected !== false);
+    roundNumber.textContent = currentRoom.status === 'WAITING' ? '—' : '1';
+    roundStatus.textContent = currentRoom.status === 'PLAYING'
+      ? 'Đang chơi'
+      : currentRoom.status === 'FINISHED'
+        ? 'Đã kết thúc'
+        : allPlayersReady ? 'Sẵn sàng bắt đầu' : 'Chờ người chơi';
+    const emptySeats = currentRoom.maxPlayers - currentRoom.players.length;
+    document.getElementById('roomWaitingHint')!.textContent = emptySeats > 0
+      ? `${currentRoom.players.length}/${currentRoom.maxPlayers} · Còn ${emptySeats} chỗ`
+      : allPlayersReady ? 'Đã sẵn sàng' : 'Chờ sẵn sàng';
     const readyButton = document.getElementById('readyButton') as HTMLButtonElement;
     const myPlayer = currentRoom.players.find((player) => player.id === currentUserId);
     readyButton.hidden = currentRoom.status !== 'WAITING' || !myPlayer;
-    readyButton.textContent = myPlayer?.isReady ? 'Hủy sẵn sàng' : 'Sẵn sàng';
+    readyButton.textContent = myPlayer?.isReady ? 'Bỏ sẵn sàng' : 'Sẵn sàng';
+    readyButton.classList.toggle('ready-attention', readyReminderActive && !myPlayer?.isReady);
+    readyButton.classList.toggle('primary-button', currentRoom.hostId !== currentUserId);
+    readyButton.classList.toggle('secondary-button', currentRoom.hostId === currentUserId);
     const startButton = document.getElementById('startGameButton') as HTMLButtonElement;
     startButton.hidden = currentRoom.status !== 'WAITING' || currentRoom.hostId !== currentUserId;
     startButton.disabled = currentRoom.players.length !== currentRoom.maxPlayers ||
-      currentRoom.players.some((player) => !player.isReady || player.connected === false);
+      currentRoom.players.some((player) => player.connected === false);
 
     renderTableSeats();
   }
@@ -254,8 +596,12 @@ document.addEventListener('DOMContentLoaded', () => {
       hostId: roomData.hostId,
       maxPlayers: roomData.maxPlayers === 2 ? 2 : 4,
       status: typeof roomData.status === 'string' ? roomData.status : 'WAITING',
+      name: typeof roomData.name === 'string' ? roomData.name : undefined,
       players: Array.isArray(roomData.players) ? roomData.players as RoomPlayerView[] : []
     };
+    readyReminderActive = false;
+    setChatHistory(roomData.chatHistory);
+    if (typeof roomData.chatHistoryError === 'string') showToast(roomData.chatHistoryError);
     localStorage.setItem('currentRoomCode', currentRoom.roomCode);
     renderRooms();
     renderRoomSeats();
@@ -317,8 +663,34 @@ document.addEventListener('DOMContentLoaded', () => {
       currentRoom.players = currentRoom.players.map((player) => player.id === payload.playerId
         ? { ...player, isReady: payload.isReady === true }
         : player);
+      if (payload.playerId === currentUserId && payload.isReady === true) readyReminderActive = false;
       renderRoomSeats();
+    } else if (opcode === 2018 && currentRoom && Array.isArray(payload.playerIds) &&
+      payload.playerIds.includes(currentUserId) &&
+      !currentRoom.players.find((player) => player.id === currentUserId)?.isReady) {
+      readyReminderActive = true;
+      renderRoomSeats();
+      showToast('Chủ phòng muốn bắt đầu. Hãy ấn “Sẵn sàng”.');
+    } else if (opcode === 2019 && currentRoom && Number.isInteger(payload.seconds) &&
+      Number(payload.seconds) > 0 && Number(payload.seconds) <= 10) {
+      showGameCountdown(Number(payload.seconds));
+    } else if (opcode === 2017) {
+      currentRoom = null;
+      readyReminderActive = false;
+      hideGameCountdown();
+      setChatHistory([]);
+      myCards = [];
+      selectedCards.clear();
+      playerCardCounts = {};
+      currentTurnPlayerId = '';
+      localStorage.removeItem('currentRoomCode');
+      showScreen();
+      void refreshMyRooms();
+      showToast(typeof payload.message === 'string' ? payload.message : 'Bạn đã được mời ra khỏi phòng.');
+    } else if (opcode === 4002) {
+      appendRoomChatMessage(payload);
     } else if (opcode === 3001 && Array.isArray(payload.myCards)) {
+      hideGameCountdown();
       myCards = payload.myCards.filter((card): card is number => Number.isInteger(card));
       playerCardCounts = payload.playerCardCounts && typeof payload.playerCardCounts === 'object'
         ? payload.playerCardCounts as Record<string, number>
@@ -387,6 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // ROOM_CLOSED_BC: chủ phòng đã đóng phòng
       const closedReason = typeof payload.reason === 'string' ? payload.reason : 'Phòng đã bị đóng bởi chủ phòng.';
       currentRoom = null;
+      setChatHistory([]);
       myCards = [];
       selectedCards.clear();
       playerCardCounts = {};
@@ -420,7 +793,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const savedRoomCode = localStorage.getItem('currentRoomCode');
     if (savedRoomCode && !currentRoom) {
       void window.electronAuth!.joinGameRoom(savedRoomCode)
-        .then((result) => applyRoom(result))
+        .then((result) => {
+          if (result.success !== true) throw new Error(result.message || 'Không thể khôi phục phòng.');
+          applyRoom(result);
+        })
         .catch((error) => {
           localStorage.removeItem('currentRoomCode');
           showToast(error instanceof Error ? error.message : 'Không thể khôi phục phòng.');
@@ -458,7 +834,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const info = document.createElement('div');
       info.className = 'room-info';
       const title = document.createElement('h3');
-      title.textContent = `Phòng ${room.roomCode}`;
+      const roomName = typeof room.name === 'string' ? room.name.trim() : '';
+      title.textContent = roomName ? `${roomName} - ${room.roomCode}` : `Phòng ${room.roomCode}`;
       const subtitle = document.createElement('p');
       subtitle.textContent = `${room.hostId === currentUserId ? 'Chủ phòng' : 'Thành viên'} · ${room.maxPlayers === 2 ? 'Đấu đôi' : 'Đấu 4 người'}`;
       info.append(title, subtitle);
@@ -518,6 +895,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     try {
       playerRooms = await window.electronAuth!.listMyRooms();
+      if (currentRoom && !currentRoom.name) {
+        const savedRoom = playerRooms.find((room) => room.roomCode === currentRoom?.roomCode);
+        if (typeof savedRoom?.name === 'string') {
+          currentRoom.name = savedRoom.name;
+          renderRoomSeats();
+        }
+      }
       renderRooms();
     } catch (error) {
       console.error('[My Rooms Error]:', error);
@@ -531,6 +915,10 @@ document.addEventListener('DOMContentLoaded', () => {
     button.disabled = true;
     try {
       const result = await window.electronAuth!.joinGameRoom(roomCode);
+      if (result.success !== true) {
+        showToast(result.message || 'Không thể vào phòng.');
+        return;
+      }
       applyRoom(result.room);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Không thể vào phòng.');
@@ -559,7 +947,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (button.dataset.action === 'Nhập mã phòng') {
         openJoinModal();
       } else {
-        showScreen('create-room');
+        openCreateRoomModal();
       }
     });
   });
@@ -569,6 +957,8 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll<HTMLButtonElement>('.nav-item').forEach((item) => item.classList.toggle('active', item === button));
       if (button.dataset.nav === 'Bảng xếp hạng') {
         showScreen('leaderboard');
+      } else if (button.dataset.nav === 'Lịch sử') {
+        showScreen('history');
       } else if (button.dataset.nav === 'Sảnh chơi') {
         showScreen();
       } else {
@@ -593,15 +983,31 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   const roomSettingsForm = document.getElementById('roomSettingsForm') as HTMLFormElement;
+  const roomNameInput = document.getElementById('roomNameInput') as HTMLInputElement;
+
+  function openCreateRoomModal(): void {
+    createRoomModal.hidden = false;
+    roomNameInput.focus();
+  }
+
+  function closeCreateRoomModal(): void {
+    createRoomModal.hidden = true;
+  }
+
+  document.getElementById('createRoomCloseButton')?.addEventListener('click', closeCreateRoomModal);
+  document.getElementById('createRoomCancelButton')?.addEventListener('click', closeCreateRoomModal);
+  createRoomModal.addEventListener('mousedown', (event) => {
+    if (event.target === createRoomModal) closeCreateRoomModal();
+  });
+
   roomSettingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const submitButton = roomSettingsForm.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const nameInput = document.getElementById('roomNameInput') as HTMLInputElement;
-    const roomName = nameInput.value.trim();
+    const roomName = roomNameInput.value.trim();
     const maxPlayers = Number(roomCapacity.value);
 
     if (!roomName) {
-      nameInput.focus();
+      roomNameInput.focus();
       showToast('Vui lòng nhập tên phòng.');
       return;
     }
@@ -610,9 +1016,14 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const room = await window.electronAuth!.createRoom(roomName, maxPlayers);
       const joined = await window.electronAuth!.joinGameRoom(room.roomCode);
+      if (joined.success !== true) throw new Error(joined.message || 'Không thể vào phòng vừa tạo.');
+      closeCreateRoomModal();
       applyRoom(joined.room);
+      if (currentRoom) {
+        currentRoom.name = room.name;
+        renderRoomSeats();
+      }
       void refreshMyRooms();
-      document.getElementById('previewRoomName')!.textContent = room.name;
       showToast(`Đã tạo phòng ${room.roomCode}.`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Không thể tạo phòng. Vui lòng thử lại.');
@@ -624,6 +1035,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const joinRoomForm = document.getElementById('joinRoomForm') as HTMLFormElement;
   const joinRoomModal = document.getElementById('joinRoomModal') as HTMLDivElement;
   const joinCodeInput = document.getElementById('joinRoomCodeInput') as HTMLInputElement;
+  const joinRoomKeypad = document.getElementById('joinRoomKeypad') as HTMLDivElement;
+
+  joinRoomKeypad.addEventListener('click', (event) => {
+    const keyButton = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!keyButton) return;
+
+    if (keyButton.dataset.keypadAction === 'clear') {
+      joinCodeInput.value = '';
+    } else if (keyButton.dataset.keypadAction === 'backspace') {
+      joinCodeInput.value = joinCodeInput.value.slice(0, -1);
+    } else if (keyButton.dataset.keypadValue &&
+      joinCodeInput.value.length < Math.min(joinCodeInput.maxLength, 6)) {
+      joinCodeInput.value += keyButton.dataset.keypadValue;
+    }
+
+    joinCodeInput.focus();
+  });
 
   function openJoinModal(): void {
     joinRoomModal.hidden = false;
@@ -641,7 +1069,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (event.target === joinRoomModal) closeJoinModal();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !joinRoomModal.hidden) closeJoinModal();
+    if (event.key === 'Escape') {
+      if (!joinRoomModal.hidden) closeJoinModal();
+      if (!createRoomModal.hidden) closeCreateRoomModal();
+    }
   });
 
   joinRoomForm.addEventListener('submit', async (event) => {
@@ -653,6 +1084,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (button) button.disabled = true;
     try {
       const result = await window.electronAuth!.joinGameRoom(code);
+      if (result.success !== true) {
+        showToast(result.message || 'Không thể tham gia phòng.');
+        return;
+      }
       closeJoinModal();
       applyRoom(result.room);
       showToast(`Đã vào phòng ${code}.`);
@@ -677,6 +1112,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const result = await window.electronAuth!.startGame();
       if (result.success === false) showToast(String(result.message || 'Chưa thể bắt đầu ván.'));
+      else if (result.waitingForReady === true) showToast(String(result.message || 'Đã nhắc người chơi sẵn sàng.'));
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Không thể bắt đầu ván.');
     }
@@ -710,6 +1146,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  const chatForm = document.getElementById('chatForm') as HTMLFormElement;
+  const chatInput = document.getElementById('chatMessageInput') as HTMLInputElement;
+  chatForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const message = chatInput.value.trim();
+    if (!message || !currentRoom || chatSendPending) return;
+
+    chatSendPending = true;
+    renderChatMessages();
+    try {
+      const result = await window.electronAuth!.sendRoomChatMessage(message);
+      if (result.success !== true) {
+        showToast(String(result.message || 'Không thể gửi tin nhắn.'));
+        return;
+      }
+      chatInput.value = '';
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể gửi tin nhắn.');
+    } finally {
+      chatSendPending = false;
+      renderChatMessages();
+      if (currentRoom) chatInput.focus();
+    }
+  });
+
   async function leaveRoom(): Promise<void> {
     let leftRoom = false;
     try {
@@ -724,12 +1185,21 @@ document.addEventListener('DOMContentLoaded', () => {
     selectedCards.clear();
     playerCardCounts = {};
     currentTurnPlayerId = '';
+    setChatHistory([]);
     localStorage.removeItem('currentRoomCode');
     showScreen();
   }
 
-  document.getElementById('leaveWaitingRoomButton')?.addEventListener('click', () => void leaveRoom());
-  document.getElementById('leaveTableButton')?.addEventListener('click', () => void leaveRoom());
+  function confirmLeaveRoom(): void {
+    const roomCode = currentRoom?.roomCode;
+    const message = roomCode
+      ? `Bạn có chắc chắn muốn rời phòng ${roomCode} không?`
+      : 'Bạn có chắc chắn muốn rời phòng không?';
+    if (window.confirm(message)) void leaveRoom();
+  }
+
+  document.getElementById('leaveWaitingRoomButton')?.addEventListener('click', confirmLeaveRoom);
+  document.getElementById('leaveTableButton')?.addEventListener('click', confirmLeaveRoom);
   document.getElementById('returnToLobbyFromTableButton')?.addEventListener('click', () => showScreen());
 
   document.querySelectorAll<HTMLButtonElement>('.period-button').forEach((button) => {
@@ -737,6 +1207,8 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll<HTMLButtonElement>('.period-button').forEach((item) => item.classList.toggle('selected', item === button));
       showToast('Chưa có lịch sử trận đấu để tính thứ hạng.');
     });
+
+    refreshHistoryButton.addEventListener('click', () => void refreshMatchHistory());
   });
 
   document.querySelectorAll<HTMLButtonElement>('.friend-message').forEach((button) => {

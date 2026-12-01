@@ -66,6 +66,14 @@ export class GameTcpClient extends EventEmitter {
     return this.request(Opcode.START_GAME_REQ, {}, Opcode.START_GAME_RES);
   }
 
+  kickPlayer(playerId: string): Promise<Record<string, unknown>> {
+    return this.request(Opcode.KICK_PLAYER_REQ, { playerId }, Opcode.KICK_PLAYER_RES);
+  }
+
+  sendChatMessage(message: string): Promise<Record<string, unknown>> {
+    return this.request(Opcode.CHAT_MSG_REQ, { message }, Opcode.CHAT_MSG_RES);
+  }
+
   playCards(cards: number[]): Promise<Record<string, unknown>> {
     return this.request(Opcode.PLAY_CARDS_REQ, { cards }, Opcode.PLAY_CARDS_RES);
   }
@@ -191,6 +199,18 @@ export class GameTcpClient extends EventEmitter {
       waiter.resolve(payload);
       if (payload.success === true) this.startHeartbeat();
       return;
+    }
+
+    if (opcode === Opcode.ROOM_PLAYER_KICKED_BC) {
+      this.roomCode = null;
+      this.reconnectUntil = 0;
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    } else if (opcode === Opcode.ROOM_CLOSED_BC) {
+      this.roomCode = null;
+      this.reconnectUntil = 0;
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
 
     const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';

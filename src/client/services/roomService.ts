@@ -13,11 +13,26 @@ export interface CreatedRoom {
 export interface PlayerRoom {
   id: string;
   roomCode: string;
+  name?: string | null;
   hostId: string;
   maxPlayers: number;
   status: string;
   playerCount: number;
   isMember: boolean;
+}
+
+export interface MatchHistoryEntry {
+  id: string;
+  roomCode: string;
+  roomName: string | null;
+  mode: string;
+  maxPlayers: number;
+  status: string;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  resultStatus: string;
+  placement: number | null;
 }
 
 export class RoomService {
@@ -68,6 +83,23 @@ export class RoomService {
 
     if (!response.ok || !result.success || !result.data) {
       throw new Error(result.message || 'Không thể tải danh sách phòng.');
+    }
+    return result.data;
+  }
+
+  static async listMyHistory(): Promise<MatchHistoryEntry[]> {
+    const accessToken = await this.getAccessToken();
+    const response = await fetch(`${API_BASE_URL}/history/mine`, {
+      headers: { Authorization: ['Bear', 'er '].join('') + accessToken }
+    });
+    const result = await response.json() as {
+      success?: boolean;
+      message?: string;
+      data?: MatchHistoryEntry[];
+    };
+
+    if (!response.ok || !result.success || !result.data) {
+      throw new Error(result.message || 'Không thể tải lịch sử trận đấu.');
     }
     return result.data;
   }

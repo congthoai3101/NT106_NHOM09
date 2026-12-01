@@ -11,11 +11,16 @@
 <body class="auth-pending">
   <div class="auth-guard" id="authGuard" role="status">Đang kiểm tra phiên đăng nhập...</div>
 
-  <aside class="sidebar">
-    <a class="brand" href="#" aria-label="Tiến Lên Miền Nam">
-      <span class="brand-mark" aria-hidden="true">♠</span>
-      <span class="brand-name"><strong>Tiến Lên</strong><small>Miền Nam</small></span>
-    </a>
+  <aside class="sidebar" id="appSidebar">
+    <div class="sidebar-header">
+      <a class="brand" href="#" aria-label="Tiến Lên Miền Nam">
+        <span class="brand-mark" aria-hidden="true">♠</span>
+        <span class="brand-name"><strong>Tiến Lên</strong><small>Miền Nam</small></span>
+      </a>
+      <button class="icon-button panel-toggle" id="sidebarToggle" type="button" aria-controls="appSidebar" aria-expanded="true" aria-label="Thu gọn thanh điều hướng" title="Thu gọn thanh điều hướng">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m5-11 3 3-3 3"/></svg>
+      </button>
+    </div>
     <nav class="main-nav" aria-label="Điều hướng chính">
       <button class="nav-item active" type="button" data-nav="Sảnh chơi" title="Sảnh chơi">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
@@ -24,6 +29,10 @@
       <button class="nav-item" type="button" data-nav="Bảng xếp hạng" title="Bảng xếp hạng">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/><path d="M12 13v4M9 20h6M10 17h4"/></svg>
         <span>Bảng xếp hạng</span>
+      </button>
+      <button class="nav-item" type="button" data-nav="Lịch sử" title="Lịch sử trận đấu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
+        <span>Lịch sử</span>
       </button>
       <button class="nav-item" type="button" data-nav="Bạn bè" title="Bạn bè">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.5A6.5 6.5 0 0 1 21.5 20"/></svg>
@@ -71,19 +80,16 @@
             <h1>Sảnh chơi</h1>
             <p>Xin chào, <span id="welcomeName">Người chơi</span></p>
           </div>
-          <div class="action-row">
-            <button class="primary-button action-card create-action" type="button" data-action="Tạo phòng">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Tạo phòng
-            </button>
-            <button class="secondary-button action-card join-action" type="button" data-action="Nhập mã phòng">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></svg>Nhập mã phòng
-            </button>
-          </div>
         </div>
-        <div class="stats-row">
-          <div class="stat-card"><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="11" height="15" rx="2"/><path d="M8 21h9a2 2 0 0 0 2-2V8"/></svg></span><span class="stat-copy"><small>Số trận</small><strong>—</strong></span></div>
-          <div class="stat-card"><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg></span><span class="stat-copy"><small>Tỉ lệ thắng</small><strong>—</strong></span></div>
-          <div class="stat-card"><span class="stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.500 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .2 1.200.8 2 1.800 2.200C10.500 8 11 5.500 12 3z"/></svg></span><span class="stat-copy"><small>Chuỗi thắng</small><strong>—</strong></span></div>
+        <div class="lobby-actions-row">
+          <button class="primary-button action-card create-action" type="button" data-action="Tạo phòng">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Tạo phòng</span>
+          </button>
+          <button class="secondary-button action-card join-action" type="button" data-action="Nhập mã phòng">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></svg>
+            <span>Nhập mã phòng</span>
+          </button>
         </div>
       </section>
 
@@ -108,55 +114,18 @@
     </main>
 
     <div class="feature-stage" id="featureStage" hidden>
-      <section class="feature-screen" data-screen="create-room" hidden>
-        <div class="feature-heading">
-          <button class="back-link" type="button" data-screen-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Quay lại sảnh</span></button>
-          <h1>Tạo phòng mới</h1>
-          <p>Tùy chỉnh bàn chơi trước khi mời bạn bè.</p>
-        </div>
-        <div class="create-room-layout">
-          <form class="settings-card" id="roomSettingsForm">
-            <label class="field-label" for="roomNameInput">Tên phòng</label>
-            <input class="lobby-input" id="roomNameInput" type="text" maxlength="32" placeholder="Ví dụ: Hội bạn thân" value="Bàn Tiến Lên" required>
-            <div class="field-row">
-              <label class="field-label" for="roomCapacity">Số người chơi</label>
-              <select class="lobby-input" id="roomCapacity"><option value="2">Đấu 2 người</option><option value="4" selected>Đấu 4 người</option></select>
-            </div>
-            <div class="field-row">
-              <label class="field-label" for="roomVisibility">Quyền riêng tư</label>
-              <select class="lobby-input" id="roomVisibility"><option value="private">Phòng riêng — cần mã mời</option><option value="public">Phòng công khai</option></select>
-            </div>
-            <div class="setting-note"><p><strong>Luật Tiến Lên Miền Nam</strong><small id="roomModeDescription">Đấu 4 người · 13 lá mỗi người · Chặt heo theo luật chuẩn</small></p></div>
-            <button class="primary-button" type="submit">Tạo phòng</button>
-          </form>
-          <aside class="preview-card">
-            <div class="preview-card-top">Xem trước bàn chơi</div>
-            <div class="preview-table">
-              <span class="preview-seat preview-seat-top">Chờ người chơi</span>
-              <span class="preview-seat preview-seat-left" data-room-seat="3">Chờ người chơi</span>
-              <div class="preview-emblem">♠<small>Tiến Lên</small></div>
-              <span class="preview-seat preview-seat-right" data-room-seat="4">Chờ người chơi</span>
-              <span class="preview-seat preview-seat-bottom">Bạn</span>
-            </div>
-            <div class="preview-foot">Phòng chỉ được lưu khi máy chủ sẵn sàng.</div>
-            <button class="text-button" type="button" data-screen-target="waiting-room">Xem giao diện phòng chờ</button>
-          </aside>
-        </div>
-      </section>
-
       <section class="feature-screen" data-screen="waiting-room" hidden>
         <div class="feature-heading compact-heading">
           <button class="back-link" type="button" data-screen-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Quay lại sảnh</span></button>
           <h1>Phòng chờ</h1>
-          <p>Phòng chờ hiển thị người chơi thật sau khi kết nối máy chủ.</p>
         </div>
         <div class="waiting-room-board">
           <div class="waiting-room-toolbar">
             <div>
               <span class="room-status-pill"><i></i><span id="roomStatusText">Chưa kết nối</span></span>
-              <h2 id="previewRoomName">Phòng Tiến Lên</h2>
+              <h2 id="waitingRoomName">Phòng chờ</h2>
             </div>
-            <div class="room-code-box">Mã phòng <strong id="roomCodeText">— — — —</strong>
+            <div class="room-code-box" aria-label="Mã phòng"><strong id="roomCodeText">— — — —</strong>
               <button type="button" id="copyRoomCodeButton" title="Sao chép mã phòng" aria-label="Sao chép mã phòng"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button>
             </div>
           </div>
@@ -164,13 +133,10 @@
           <div class="waiting-footer">
             <span class="waiting-hint"><i></i><span id="roomWaitingHint">Đang chờ người chơi tham gia</span></span>
             <div class="room-actions">
-              <button class="secondary-button" id="readyButton" type="button">Sẵn sàng</button>
-              <button class="primary-button" id="startGameButton" type="button" hidden>Bắt đầu ván</button>
+              <button class="danger-button leave-room-button" id="leaveWaitingRoomButton" type="button">Rời phòng</button>
+              <button class="primary-button" id="readyButton" type="button">Sẵn sàng</button>
+              <button class="primary-button" id="startGameButton" type="button" hidden>Bắt đầu</button>
             </div>
-          </div>
-          <div class="screen-actions">
-            <button class="text-button" type="button" data-screen-target="table">Xem giao diện bàn chơi</button>
-            <button class="danger-button" id="leaveWaitingRoomButton" type="button">Rời phòng</button>
           </div>
         </div>
       </section>
@@ -178,8 +144,8 @@
       <section class="feature-screen table-screen" data-screen="table" hidden>
         <div class="table-toolbar">
           <button class="back-link" id="returnToLobbyFromTableButton" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Về sảnh</span></button>
-          <div class="table-title"><strong>Tiến Lên Miền Nam</strong><span class="feature-kicker">Bản xem trước</span></div>
-          <div class="table-round">Ván <strong>—</strong><span>Chờ người chơi</span><button class="danger-button" id="leaveTableButton" type="button">Rời phòng</button></div>
+          <div class="table-title"><strong>Tiến Lên Miền Nam</strong><span class="feature-kicker">Bàn chơi</span></div>
+          <div class="table-round">Ván <strong id="gameRoundNumber">—</strong><span id="gameRoundStatus">Chờ người chơi</span><button class="danger-button" id="leaveTableButton" type="button">Rời phòng</button></div>
           <button class="icon-button" type="button" data-unavailable aria-label="Cài đặt bàn" title="Cài đặt bàn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
         </div>
         <div class="game-table-wrap">
@@ -204,7 +170,16 @@
           <div class="hand-placeholder" id="handPlaceholder"><span>♧</span>Bài sẽ được chia khi máy chủ bắt đầu ván chơi</div>
           <div class="hand-cards" id="handCards" hidden></div>
         </div>
-        <div class="table-chat"><span class="chat-icon">◌</span><span>Trò chuyện</span><input type="text" placeholder="Chat chưa khả dụng khi chưa có phòng" aria-label="Tin nhắn" disabled><button type="button" disabled>Gửi</button></div>
+        <section class="table-chat" aria-label="Trò chuyện trong phòng">
+          <div class="chat-heading"><strong>Trò chuyện</strong><small>Tin nhắn được lưu trong phòng</small></div>
+          <div class="chat-messages" id="chatMessages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Tin nhắn trong phòng">
+            <p class="chat-empty">Vào phòng để trò chuyện.</p>
+          </div>
+          <form class="chat-composer" id="chatForm">
+            <input id="chatMessageInput" type="text" maxlength="500" placeholder="Nhập tin nhắn..." aria-label="Tin nhắn" autocomplete="off" disabled>
+            <button id="chatSendButton" type="submit" disabled>Gửi</button>
+          </form>
+        </section>
       </section>
 
       <section class="feature-screen ranking-screen" data-screen="leaderboard" hidden>
@@ -222,11 +197,38 @@
           <div class="ranking-empty"><strong>Chưa có bảng xếp hạng</strong><p>Thành tích sẽ xuất hiện khi hệ thống lưu lịch sử trận đấu.</p></div>
         </div>
       </section>
+
+      <section class="feature-screen history-screen" data-screen="history" hidden>
+        <div class="feature-heading">
+          <button class="back-link" type="button" data-screen-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Quay lại sảnh</span></button>
+          <div class="history-heading-row">
+            <div>
+              <h1>Lịch sử trận đấu</h1>
+              <p>Kết quả ván đấu, phòng bị hủy và lần rời phòng của bạn.</p>
+            </div>
+            <button class="secondary-button" id="refreshHistoryButton" type="button">Làm mới</button>
+          </div>
+        </div>
+        <div class="history-columns" aria-hidden="true">
+          <span>Phòng</span><span>Mã phòng</span><span>Kết quả</span><span>Thứ hạng</span><span>Thời gian chơi</span>
+        </div>
+        <div class="history-list" id="historyList" aria-live="polite">
+          <div class="history-state"><strong>Đang tải lịch sử...</strong></div>
+        </div>
+      </section>
     </div>
   </div>
 
-  <aside class="friends-panel">
-    <div class="friends-heading"><div><h2>Bạn bè</h2><span>Chưa có dữ liệu bạn bè</span></div><button class="icon-button add-friend" id="addFriendButton" type="button" aria-label="Thêm bạn" title="Thêm bạn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+  <aside class="friends-panel" id="friendsPanel">
+    <div class="friends-heading">
+      <span class="friends-rail-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.5A6.5 6.5 0 0 1 21.5 20"/></svg></span>
+      <div><h2>Bạn bè</h2><span>Chưa có dữ liệu bạn bè</span></div>
+      <button class="icon-button panel-toggle" id="friendsPanelToggle" type="button" aria-controls="friendsPanel" aria-expanded="false" aria-label="Mở cột bạn bè" title="Mở cột bạn bè">
+        <svg class="panel-toggle-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        <svg class="panel-toggle-expand-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-6-11-3 3 3 3"/></svg>
+      </button>
+      <button class="icon-button add-friend" id="addFriendButton" type="button" aria-label="Thêm bạn" title="Thêm bạn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
     <label class="friend-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="friendSearch" type="search" placeholder="Tìm bạn bè" aria-label="Tìm bạn bè"><kbd>Ctrl+K</kbd></label>
     <div class="friend-group-heading">Trực tuyến <span>0</span></div>
     <div class="friend-list online-list" id="onlineFriends"></div>
@@ -242,13 +244,29 @@
       <div class="modal-header">
         <div>
           <h2 id="joinRoomTitle">Nhập mã phòng</h2>
-          <p>Nhập mã phòng bạn nhận được để tham gia cùng bạn bè.</p>
         </div>
         <button class="icon-button" type="button" id="joinRoomCloseButton" aria-label="Đóng" title="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
       <form class="join-room-form" id="joinRoomForm">
         <label class="field-label" for="joinRoomCodeInput">Mã phòng</label>
-        <input class="lobby-input" id="joinRoomCodeInput" type="text" maxlength="10" placeholder="Ví dụ: A1B2C3D4" autocomplete="off" required>
+        <input class="lobby-input join-code-display" id="joinRoomCodeInput" type="text" maxlength="10" placeholder="Nhập mã 6 chữ số" autocomplete="off" inputmode="none" required>
+        <div class="keypad-panel">
+          <div class="keypad-heading"><strong>Bàn phím số</strong><span>6 chữ số</span></div>
+          <div class="virtual-keypad" id="joinRoomKeypad" role="group" aria-label="Bàn phím số">
+            <button type="button" data-keypad-value="1">1</button>
+            <button type="button" data-keypad-value="2">2</button>
+            <button type="button" data-keypad-value="3">3</button>
+            <button type="button" data-keypad-value="4">4</button>
+            <button type="button" data-keypad-value="5">5</button>
+            <button type="button" data-keypad-value="6">6</button>
+            <button type="button" data-keypad-value="7">7</button>
+            <button type="button" data-keypad-value="8">8</button>
+            <button type="button" data-keypad-value="9">9</button>
+            <button type="button" data-keypad-action="clear">Xóa hết</button>
+            <button type="button" data-keypad-value="0">0</button>
+            <button type="button" data-keypad-action="backspace" aria-label="Xóa số cuối">⌫</button>
+          </div>
+        </div>
         <div class="modal-actions">
           <button class="secondary-button" type="button" id="joinRoomCancelButton">Hủy</button>
           <button class="primary-button" type="submit">Vào phòng</button>
@@ -257,7 +275,49 @@
     </div>
   </div>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop" id="createRoomModal" hidden>
+    <div class="modal create-room-modal" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
+      <div class="modal-header">
+        <h2 id="createRoomTitle">Tạo phòng</h2>
+        <button class="icon-button" type="button" id="createRoomCloseButton" aria-label="Đóng" title="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <form class="create-room-form" id="roomSettingsForm">
+        <label class="field-label" for="roomNameInput">Tên phòng</label>
+        <input class="lobby-input" id="roomNameInput" type="text" maxlength="32" placeholder="Ví dụ: Hội bạn thân" value="Bàn Tiến Lên" required>
+        <label class="field-label" for="roomCapacity">Số người chơi</label>
+        <select class="lobby-input" id="roomCapacity"><option value="2">Đấu 2 người</option><option value="4" selected>Đấu 4 người</option></select>
+        <label class="field-label" for="roomVisibility">Quyền riêng tư</label>
+        <select class="lobby-input" id="roomVisibility"><option value="private">Phòng riêng — cần mã mời</option><option value="public">Phòng công khai</option></select>
+        <div class="setting-note"><p><strong>Luật Tiến Lên Miền Nam</strong><small id="roomModeDescription">Đấu 4 người · 13 lá mỗi người · Chặt heo theo luật chuẩn</small></p></div>
+        <div class="modal-actions">
+          <button class="secondary-button" type="button" id="createRoomCancelButton">Hủy</button>
+          <button class="primary-button" type="submit">Tạo phòng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" role="region" aria-label="Thông báo"></div>
+  <div class="game-countdown" id="gameCountdown" role="alert" aria-live="assertive" hidden>
+    <div class="countdown-stage">
+      <svg class="countdown-ring" viewBox="0 0 160 160" aria-hidden="true">
+        <circle class="countdown-track" cx="80" cy="80" r="72"></circle>
+        <circle class="countdown-progress" cx="80" cy="80" r="72"></circle>
+      </svg>
+      <strong id="gameCountdownNumber" aria-label="3">3</strong>
+    </div>
+  </div>
+  <template id="toastTemplate">
+    <div class="toast" role="status" aria-live="polite" aria-atomic="true">
+      <div class="toast-content">
+        <div class="toast-heading"><strong>THÔNG BÁO</strong><span>VỪA XONG</span></div>
+        <p class="toast-message"></p>
+      </div>
+      <button class="toast-dismiss" type="button" aria-label="Đóng thông báo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  </template>
 
   <div class="room-closed-banner" id="roomClosedBanner" role="alert" aria-live="assertive" hidden>
     <svg class="room-closed-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>

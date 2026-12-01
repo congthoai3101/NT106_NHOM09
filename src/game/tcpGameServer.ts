@@ -2,7 +2,7 @@ import { createServer, Server, Socket } from 'node:net';
 import { createServer as createTlsServer } from 'node:tls';
 import { readFileSync } from 'node:fs';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import {
   buildPlayerCounts,
   createGame,
@@ -15,10 +15,19 @@ import {
 } from './tienLenGame';
 import { encodeFrame, FrameDecoder, Opcode } from './tcpProtocol';
 import { getRoomJoinError, getStaleMembershipIds, isSupabaseJwtToken } from './roomRules';
+import {
+  createGameHistory,
+  ensureGameHistorySession,
+  updateGameHistoryPlayer,
+  updateGameHistorySession,
+  upsertGameHistoryPlayer
+} from './gameHistory';
 
 interface RoomRow {
   id: string;
   room_code: string;
+  name?: string | null;
+  created_at?: string;
   host_id: string;
   mode: string;
   max_players: number;
@@ -30,6 +39,14 @@ interface RoomMember extends GamePlayer {
   isReady: boolean;
 }
 
+interface RoomChatMessage {
+  id: string;
+  senderId: string;
+  username: string;
+  message: string;
+  sentAt: string;
+}
+
 interface ClientSession {
   socket: Socket;
   decoder: FrameDecoder;
@@ -39,6 +56,7 @@ interface ClientSession {
   avatarUrl?: string | null;
   supabase?: SupabaseClient;
   roomId?: string;
+  lastChatMessageAt?: number;
   closed: boolean;
 }
 
@@ -49,6 +67,7 @@ interface RoomRuntime {
   hostSupabase?: SupabaseClient;
   game?: TienLenGame;
   graceTimers: Map<string, ReturnType<typeof setTimeout>>;
+  forfeitedPlayers: Set<string>;
   turnTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -129,6 +148,59 @@ async function loadMembers(client: SupabaseClient, roomId: string): Promise<Room
       isReady: Boolean(membership.is_ready)
     }];
   });
+}
+
+async function loadChatHistory(client: SupabaseClient, roomId: string): Promise<RoomChatMessage[]> {
+  const { data: chatRows, error: chatError } = await client
+    .from('chat_logs')
+    .select('id,sender_id,message,created_at')
+    .eq('room_id', roomId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (chatError) throw new Error(`Không thể tải lịch sử chat: ${chatError.message}`);
+
+  const rows = (chatRows || []) as Array<{
+    id: string;
+    sender_id: string;
+    message: string;
+    created_at: string;
+  }>;
+  if (!rows.length) return [];
+
+  const senderIds = [...new Set(rows.map((row) => row.sender_id))];
+  const { data: profiles, error: profilesError } = await client
+    .from('profiles')
+    .select('id,username')
+    .in('id', senderIds);
+  if (profilesError) throw new Error(`Không thể tải tên người gửi chat: ${profilesError.message}`);
+
+  const usernames = new Map((profiles || []).map((profile) => [profile.id as string, profile.username as string]));
+  return rows.reverse().map((row) => {
+    const username = usernames.get(row.sender_id);
+    if (!username) throw new Error(`Không tìm thấy hồ sơ người gửi chat ${row.sender_id}.`);
+    return {
+      id: row.id,
+      senderId: row.sender_id,
+      username,
+      message: row.message,
+      sentAt: row.created_at
+    };
+  });
+}
+
+async function tryLoadChatHistory(
+  client: SupabaseClient,
+  roomId: string
+): Promise<{ chatHistory: RoomChatMessage[]; chatHistoryError?: string }> {
+  try {
+    return { chatHistory: await loadChatHistory(client, roomId) };
+  } catch (error) {
+    console.error('[TCP Chat History Load Error]:', error);
+    return {
+      chatHistory: [],
+      chatHistoryError: 'Phòng đã vào, nhưng chat chưa sẵn sàng. Kiểm tra bảng chat_logs và policy RLS trên Supabase.'
+    };
+  }
 }
 
 function roomSnapshot(room: RoomRuntime): object {
@@ -264,7 +336,7 @@ async function createRoom(session: ClientSession, payload: Record<string, unknow
     return;
   }
   const roomId = randomUUID();
-  const roomCode = randomBytes(4).toString('hex').toUpperCase();
+  const roomCode = randomInt(0, 1_000_000).toString().padStart(6, '0');
   const now = new Date().toISOString();
   const { error: roomError } = await client.from('rooms').insert({
     id: roomId,
@@ -290,6 +362,26 @@ async function createRoom(session: ClientSession, payload: Record<string, unknow
     return;
   }
 
+  try {
+    await createGameHistory(client, {
+      id: roomId,
+      roomCode,
+      roomName: null,
+      ownerId: session.userId!,
+      mode: maxPlayers === 2 ? '2p' : '4p',
+      maxPlayers,
+      createdAt: now
+    }, session.username || 'Người chơi');
+  } catch (error) {
+    const { error: historyRollbackError } = await client.from('game_sessions').delete().eq('id', roomId);
+    if (historyRollbackError) console.error('[TCP Room History Rollback Error]:', historyRollbackError.message);
+    const { error: roomRollbackError } = await client.from('rooms').delete().eq('id', roomId);
+    if (roomRollbackError) console.error('[TCP Room Rollback Error]:', roomRollbackError.message);
+    const message = error instanceof Error ? error.message : 'Không thể lưu lịch sử phòng.';
+    reply(session, Opcode.CREATE_ROOM_RES, payload, { success: false, errorCode: 5000, message });
+    return;
+  }
+
   reply(session, Opcode.CREATE_ROOM_RES, payload, {
     success: true,
     room: { id: roomId, roomCode, hostId: session.userId, mode: maxPlayers === 2 ? 'PVP_TWO' : 'PVP_FOUR', maxPlayers, status: 'WAITING' }
@@ -306,11 +398,11 @@ async function joinRoom(session: ClientSession, payload: Record<string, unknown>
   const client = session.supabase!;
   const { data: roomRow, error: roomError } = await client
     .from('rooms')
-    .select('id,room_code,host_id,mode,max_players,status')
+    .select('id,room_code,name,host_id,mode,max_players,status,created_at')
     .eq('room_code', roomCode)
     .maybeSingle();
   if (roomError || !roomRow) {
-    reply(session, Opcode.JOIN_ROOM_RES, payload, { success: false, errorCode: 2001, message: 'Không tìm thấy phòng chơi.' });
+    reply(session, Opcode.JOIN_ROOM_RES, payload, { success: false, errorCode: 2001, message: 'Không tìm thấy phòng.' });
     return;
   }
 
@@ -357,12 +449,48 @@ async function joinRoom(session: ClientSession, payload: Record<string, unknown>
           }
         }
 
+        try {
+          if (session.userId === room.host_id) {
+            await ensureGameHistorySession(client, {
+              id: room.id,
+              roomCode: room.room_code,
+              roomName: room.name || null,
+              ownerId: room.host_id,
+              mode: room.mode,
+              maxPlayers: room.max_players,
+              createdAt: room.created_at || new Date().toISOString()
+            });
+          }
+          await upsertGameHistoryPlayer(client, room.id, {
+            playerId: session.userId!,
+            username: session.username || 'Người chơi',
+            status: 'WAITING'
+          });
+        } catch (error) {
+          if (!alreadyMember) {
+            const { error: rollbackError } = await client.from('room_players')
+              .delete()
+              .eq('room_id', room.id)
+              .eq('player_id', session.userId!);
+            if (rollbackError) console.error('[TCP Join History Rollback Error]:', rollbackError.message);
+          }
+          const message = error instanceof Error ? error.message : 'Không thể lưu lịch sử tham gia phòng.';
+          reply(session, Opcode.JOIN_ROOM_RES, payload, { success: false, errorCode: 5000, message });
+          return;
+        }
+
         const members = alreadyMember
           ? existingMembers
           : await loadMembers(client, room.id);
         const wasConnected = runtime?.sessions.has(session.userId!) ?? false;
         if (!runtime) {
-          runtime = { room, members: new Map(), sessions: new Map(), graceTimers: new Map() };
+          runtime = {
+            room,
+            members: new Map(),
+            sessions: new Map(),
+            graceTimers: new Map(),
+            forfeitedPlayers: new Set()
+          };
           rooms.set(room.id, runtime);
         }
         runtime.room = room;
@@ -371,7 +499,11 @@ async function joinRoom(session: ClientSession, payload: Record<string, unknown>
         if (session.userId === room.host_id) runtime.hostSupabase = session.supabase;
         session.roomId = room.id;
 
-        reply(session, Opcode.JOIN_ROOM_RES, payload, { success: true, room: roomSnapshot(runtime) });
+        const chat = await tryLoadChatHistory(client, room.id);
+        reply(session, Opcode.JOIN_ROOM_RES, payload, {
+          success: true,
+          room: { ...roomSnapshot(runtime), ...chat }
+        });
         if (!wasConnected) {
           const joinedMember = runtime.members.get(session.userId!);
           broadcast(runtime, Opcode.ROOM_USER_JOINED_BC, {
@@ -470,11 +602,15 @@ function scheduleForfeit(room: RoomRuntime, playerId: string): void {
       if (!room.game) return;
 
       const gameFinished = forfeitDisconnectedPlayer(room.game, playerId);
+      room.forfeitedPlayers.add(playerId);
       broadcast(room, Opcode.SYSTEM_ERROR_NOTIFY, {
         errorCode: 1003,
         message: `Hết thời gian kết nối lại cho người chơi ${playerId}; người chơi bị xử thua.`
       });
       if (gameFinished) await finishGame(room);
+      else if (room.sessions.size === 0 && room.graceTimers.size === 0) {
+        await closeRoom(room, 'Không còn người chơi trong phòng.');
+      }
       else sendTurn(room);
     }).catch((error) => console.error('[TCP Forfeit Error]:', error));
   }, RECONNECT_GRACE_MS);
@@ -484,6 +620,7 @@ function scheduleForfeit(room: RoomRuntime, playerId: string): void {
 async function finishGame(room: RoomRuntime): Promise<void> {
   const game = room.game;
   if (!game) return;
+  const endedAt = new Date().toISOString();
   const standings = game.players.map((player) => ({
     playerId: player.id,
     placement: game.standings.indexOf(player.id) + 1,
@@ -491,12 +628,44 @@ async function finishGame(room: RoomRuntime): Promise<void> {
     pointsEarned: 0,
     remainingCards: game.hands.get(player.id) || []
   }));
-  broadcast(room, Opcode.GAME_OVER_BC, { matchId: game.matchId, endedAt: new Date().toISOString(), standings });
+  const historyClient = room.hostSupabase;
+  if (!historyClient) {
+    console.error('[TCP Match History Error]: Không có phiên Supabase của chủ phòng để lưu kết quả.');
+  } else {
+    try {
+      await updateGameHistorySession(historyClient, room.room.id, {
+        status: 'COMPLETED',
+        match_id: game.matchId,
+        ended_at: endedAt
+      });
+    } catch (error) {
+      console.error('[TCP Match History Error]:', error);
+    }
+
+    for (const result of standings) {
+      const member = room.members.get(result.playerId);
+      try {
+        await upsertGameHistoryPlayer(historyClient, room.room.id, {
+          playerId: result.playerId,
+          username: member?.username || result.playerId,
+          status: room.forfeitedPlayers.has(result.playerId) || !room.sessions.has(result.playerId)
+            ? 'FORFEIT'
+            : 'FINISHED',
+          placement: result.placement,
+          endedAt
+        });
+      } catch (error) {
+        console.error(`[TCP Player History Error] ${result.playerId}:`, error);
+      }
+    }
+  }
+  broadcast(room, Opcode.GAME_OVER_BC, { matchId: game.matchId, endedAt, standings });
   for (const timer of room.graceTimers.values()) clearTimeout(timer);
   room.graceTimers.clear();
   if (room.turnTimer) clearTimeout(room.turnTimer);
   room.turnTimer = undefined;
   room.game = undefined;
+  room.forfeitedPlayers.clear();
   room.room.status = 'finished';
   if (room.hostSupabase) {
     const { error } = await room.hostSupabase.from('rooms')
@@ -505,6 +674,7 @@ async function finishGame(room: RoomRuntime): Promise<void> {
       .eq('status', 'playing');
     if (error) console.error('[TCP Room Finish Persist Error]:', error.message);
   }
+  await closeRoom(room, 'Ván đấu đã kết thúc.');
 }
 
 async function startGame(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
@@ -524,10 +694,9 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
   const members = await loadMembers(session.supabase!, room.room.id);
   const notReady = members.filter((member) => !member.isReady);
   const disconnected = members.filter((member) => !room.sessions.has(member.id));
-  if (members.length !== room.room.max_players || notReady.length || disconnected.length) {
+  if (members.length !== room.room.max_players || disconnected.length) {
     const reasons = [
       members.length !== room.room.max_players ? `Cần đủ ${room.room.max_players} người chơi` : '',
-      notReady.length ? `Chưa sẵn sàng: ${notReady.map((member) => member.username).join(', ')}` : '',
       disconnected.length ? `Mất kết nối: ${disconnected.map((member) => member.username).join(', ')}` : ''
     ].filter(Boolean);
     reply(session, Opcode.START_GAME_RES, payload, {
@@ -537,6 +706,21 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
     });
     return;
   }
+
+  if (notReady.length) {
+    const playerIds = notReady.map((member) => member.id);
+    broadcast(room, Opcode.ROOM_READY_REMINDER_BC, { playerIds });
+    reply(session, Opcode.START_GAME_RES, payload, {
+      success: true,
+      waitingForReady: true,
+      message: 'Đã nhắc người chơi chưa sẵn sàng.'
+    });
+    return;
+  }
+
+  const countdownSeconds = 3;
+  broadcast(room, Opcode.GAME_START_COUNTDOWN_BC, { seconds: countdownSeconds });
+  await new Promise<void>((resolve) => setTimeout(resolve, countdownSeconds * 1000));
 
   const players = members.map(({ id, username }) => ({ id, username }));
   const game = createGame(players);
@@ -552,6 +736,28 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
       success: false,
       errorCode: error ? 5000 : 2004,
       message: error?.message || 'Phòng đã được bắt đầu hoặc không còn ở trạng thái chờ.'
+    });
+    return;
+  }
+
+  const startedAt = new Date().toISOString();
+  try {
+    await updateGameHistorySession(session.supabase!, room.room.id, {
+      status: 'PLAYING',
+      match_id: game.matchId,
+      started_at: startedAt
+    });
+  } catch (historyError) {
+    const { error: rollbackError } = await session.supabase!.from('rooms')
+      .update({ status: 'waiting' })
+      .eq('id', room.room.id)
+      .eq('status', 'playing');
+    if (rollbackError) console.error('[TCP Start History Rollback Error]:', rollbackError.message);
+    const message = historyError instanceof Error ? historyError.message : 'Không thể lưu lịch sử ván đấu.';
+    reply(session, Opcode.START_GAME_RES, payload, {
+      success: false,
+      errorCode: 5000,
+      message
     });
     return;
   }
@@ -576,8 +782,118 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
   sendTurn(room);
 }
 
-function sendSnapshot(room: RoomRuntime, session: ClientSession, request: Record<string, unknown>): void {
+async function kickPlayer(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
+  const room = session.roomId ? rooms.get(session.roomId) : undefined;
+  const playerId = typeof payload.playerId === 'string' ? payload.playerId : '';
+  if (!room) {
+    reply(session, Opcode.KICK_PLAYER_RES, payload, { success: false, errorCode: 2004, message: 'Bạn chưa ở trong phòng.' });
+    return;
+  }
+  if (session.userId !== room.room.host_id) {
+    reply(session, Opcode.KICK_PLAYER_RES, payload, { success: false, errorCode: 2003, message: 'Chỉ chủ phòng mới được mời người chơi ra.' });
+    return;
+  }
+  if (room.game || room.room.status !== 'waiting') {
+    reply(session, Opcode.KICK_PLAYER_RES, payload, { success: false, errorCode: 2004, message: 'Chỉ có thể mời người chơi ra khi phòng đang chờ.' });
+    return;
+  }
+  if (!playerId || playerId === session.userId || !room.members.has(playerId)) {
+    reply(session, Opcode.KICK_PLAYER_RES, payload, { success: false, errorCode: 2004, message: 'Không tìm thấy người chơi trong phòng.' });
+    return;
+  }
+
+  const { data: removedMember, error } = await session.supabase!.from('room_players')
+    .delete()
+    .eq('room_id', room.room.id)
+    .eq('player_id', playerId)
+    .select('player_id')
+    .maybeSingle();
+  if (error || !removedMember) {
+    reply(session, Opcode.KICK_PLAYER_RES, payload, {
+      success: false,
+      errorCode: error ? 5000 : 2004,
+      message: error?.message || 'Không thể cập nhật thành viên phòng.'
+    });
+    return;
+  }
+
+  const kickedSession = room.sessions.get(playerId);
+  room.sessions.delete(playerId);
+  room.members.delete(playerId);
+  if (kickedSession) {
+    kickedSession.roomId = undefined;
+    send(kickedSession, Opcode.ROOM_PLAYER_KICKED_BC, {
+      playerId,
+      message: 'Bạn đã được chủ phòng mời ra khỏi phòng.'
+    });
+  }
+
+  reply(session, Opcode.KICK_PLAYER_RES, payload, { success: true, playerId });
+  broadcast(room, Opcode.ROOM_USER_LEFT_BC, {
+    playerId,
+    currentCount: room.members.size,
+    disconnected: false,
+    kicked: true
+  }, playerId);
+}
+
+async function sendChatMessage(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
+  const room = session.roomId ? rooms.get(session.roomId) : undefined;
+  const playerId = session.userId;
+  const member = playerId ? room?.members.get(playerId) : undefined;
+  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  if (!room || !playerId || !member || !room.sessions.has(playerId)) {
+    reply(session, Opcode.CHAT_MSG_RES, payload, { success: false, errorCode: 2004, message: 'Bạn chưa ở trong phòng.' });
+    return;
+  }
+  if (!message || message.length > 500) {
+    reply(session, Opcode.CHAT_MSG_RES, payload, { success: false, errorCode: 4002, message: 'Tin nhắn phải có từ 1 đến 500 ký tự.' });
+    return;
+  }
+  const now = Date.now();
+  if (session.lastChatMessageAt && now - session.lastChatMessageAt < 700) {
+    reply(session, Opcode.CHAT_MSG_RES, payload, { success: false, errorCode: 4001, message: 'Bạn gửi tin nhắn quá nhanh.' });
+    return;
+  }
+
+  const { data: chatRow, error } = await session.supabase!.from('chat_logs')
+    .insert({
+      id: randomUUID(),
+      room_id: room.room.id,
+      sender_id: playerId,
+      message
+    })
+    .select('id,created_at')
+    .single();
+  if (error || !chatRow) {
+    if (error) console.error('[TCP Chat Insert Error]:', error.message);
+    reply(session, Opcode.CHAT_MSG_RES, payload, {
+      success: false,
+      errorCode: 5000,
+      message: 'Không thể lưu tin nhắn. Kiểm tra bảng chat_logs và policy RLS trên Supabase.'
+    });
+    return;
+  }
+
+  session.lastChatMessageAt = now;
+  const chatMessage: RoomChatMessage = {
+    id: chatRow.id as string,
+    senderId: playerId,
+    username: member.username,
+    message,
+    sentAt: chatRow.created_at as string
+  };
+  reply(session, Opcode.CHAT_MSG_RES, payload, {
+    success: true,
+    id: chatMessage.id,
+    sentAt: chatMessage.sentAt
+  });
+  broadcast(room, Opcode.CHAT_MSG_BC, chatMessage);
+}
+
+async function sendSnapshot(room: RoomRuntime, session: ClientSession, request: Record<string, unknown>): Promise<void> {
   const game = room.game!;
+  const chat = await tryLoadChatHistory(session.supabase!, room.room.id);
   send(session, Opcode.RECONNECT_RES, {
     success: true,
     matchId: game.matchId,
@@ -588,7 +904,7 @@ function sendSnapshot(room: RoomRuntime, session: ClientSession, request: Record
     lastCombination: game.lastPlay?.combination.type || null,
     passedPlayerIds: [...game.passedPlayerIds],
     playerCardCounts: buildPlayerCounts(game),
-    room: roomSnapshot(room),
+    room: { ...roomSnapshot(room), ...chat },
     ...(typeof request.requestId === 'string' ? { requestId: request.requestId } : {})
   });
 }
@@ -617,7 +933,7 @@ async function reconnect(session: ClientSession, payload: Record<string, unknown
     room.graceTimers.delete(playerId);
     room.sessions.set(playerId, session);
     session.roomId = room.room.id;
-    sendSnapshot(room, session, payload);
+    await sendSnapshot(room, session, payload);
     broadcast(room, Opcode.ROOM_USER_JOINED_BC, {
       player: { ...room.members.get(playerId), isHost: playerId === room.room.host_id },
       currentCount: room.sessions.size,
@@ -691,26 +1007,77 @@ function handlePass(session: ClientSession, payload: Record<string, unknown>): v
 }
 
 async function closeRoom(room: RoomRuntime, reason: string): Promise<void> {
+  const supabase = room.hostSupabase;
+  const endedAt = new Date().toISOString();
+  if (supabase) {
+    if (room.game) {
+      try {
+        await updateGameHistorySession(supabase, room.room.id, {
+          status: 'COMPLETED',
+          match_id: room.game.matchId,
+          ended_at: endedAt
+        });
+      } catch (error) {
+        console.error('[TCP Abandoned Match History Error]:', error);
+      }
+
+      for (const player of room.game.players) {
+        try {
+          await upsertGameHistoryPlayer(supabase, room.room.id, {
+            playerId: player.id,
+            username: room.members.get(player.id)?.username || player.username,
+            status: 'FORFEIT',
+            placement: room.game.standings.indexOf(player.id) >= 0
+              ? room.game.standings.indexOf(player.id) + 1
+              : null,
+            endedAt
+          });
+        } catch (error) {
+          console.error(`[TCP Abandoned Player History Error] ${player.id}:`, error);
+        }
+      }
+    } else if (room.room.status !== 'finished') {
+      try {
+        await updateGameHistorySession(supabase, room.room.id, {
+          status: 'CANCELLED',
+          ended_at: endedAt
+        });
+      } catch (error) {
+        console.error('[TCP Cancelled Room History Error]:', error);
+      }
+      const { error } = await supabase.from('game_session_players')
+        .update({ status: 'CANCELLED', left_at: endedAt })
+        .eq('session_id', room.room.id)
+        .neq('status', 'LEFT');
+      if (error) console.error('[TCP Cancelled Player History Error]:', error.message);
+    }
+  } else {
+    console.error('[TCP Room History Error]: Không có phiên Supabase để lưu trạng thái đóng phòng.');
+  }
+
   rooms.delete(room.room.id);
   for (const timer of room.graceTimers.values()) clearTimeout(timer);
   room.graceTimers.clear();
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = undefined; }
-  // Broadcast trước khi dọn sessions để các client còn kết nối nhận được thông báo
+  if (supabase) {
+    const { data: deletedRoom, error: roomError } = await supabase.from('rooms')
+      .delete()
+      .eq('id', room.room.id)
+      .eq('host_id', room.room.host_id)
+      .select('id')
+      .maybeSingle();
+    if (roomError || !deletedRoom) {
+      console.error('[TCP Room Close - delete room error]:', roomError?.message || 'Không tìm thấy phòng để xóa.');
+    }
+  }
   broadcast(room, Opcode.ROOM_CLOSED_BC, { roomId: room.room.id, reason });
   for (const [pid, s] of room.sessions) {
     s.roomId = undefined;
     room.sessions.delete(pid);
   }
-  const supabase = room.hostSupabase;
-  if (supabase) {
-    const { error } = await supabase.from('room_players').delete().eq('room_id', room.room.id);
-    if (error) console.error('[TCP Room Close - delete members error]:', error.message);
-    const { error: roomError } = await supabase.from('rooms')
-      .update({ status: 'closed' })
-      .eq('id', room.room.id);
-    if (roomError) console.error('[TCP Room Close - update status error]:', roomError.message);
-  }
-}async function leaveRoom(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
+}
+
+async function leaveRoom(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
   const room = session.roomId ? rooms.get(session.roomId) : undefined;
   if (!room) {
     reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: true });
@@ -723,15 +1090,58 @@ async function closeRoom(room: RoomRuntime, reason: string): Promise<void> {
   if (isHost && !room.game) {
     room.sessions.delete(playerId);
     session.roomId = undefined;
+    try {
+      await closeRoom(room, 'Chủ phòng đã đóng phòng.');
+    } catch (error) {
+      room.sessions.set(playerId, session);
+      session.roomId = room.room.id;
+      const message = error instanceof Error ? error.message : 'Không thể đóng phòng.';
+      reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: false, message });
+      return;
+    }
     reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: true });
-    await closeRoom(room, 'Chủ phòng đã đóng phòng.');
     return;
   }
 
   room.sessions.delete(playerId);
   session.roomId = undefined;
 
-  if (!room.game) {
+  if (!room.game && room.room.status !== 'finished') {
+    try {
+      await updateGameHistoryPlayer(session.supabase!, room.room.id, playerId, {
+        status: 'LEFT',
+        endedAt: new Date().toISOString()
+      });
+    } catch (error) {
+      room.sessions.set(playerId, session);
+      session.roomId = room.room.id;
+      const message = error instanceof Error ? error.message : 'Không thể lưu lịch sử rời phòng.';
+      reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: false, message });
+      return;
+    }
+
+    const { error } = await session.supabase!.from('room_players')
+      .delete()
+      .eq('room_id', room.room.id)
+      .eq('player_id', playerId);
+    if (error) {
+      room.sessions.set(playerId, session);
+      session.roomId = room.room.id;
+      try {
+        await updateGameHistoryPlayer(session.supabase!, room.room.id, playerId, {
+          status: 'WAITING',
+          endedAt: null
+        });
+      } catch (historyRollbackError) {
+        console.error('[TCP Leave History Rollback Error]:', historyRollbackError);
+      }
+      reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: false, message: error.message });
+      return;
+    }
+    room.members.delete(playerId);
+  } else if (room.game) {
+    scheduleForfeit(room, playerId);
+  } else {
     const { error } = await session.supabase!.from('room_players')
       .delete()
       .eq('room_id', room.room.id)
@@ -743,8 +1153,12 @@ async function closeRoom(room: RoomRuntime, reason: string): Promise<void> {
       return;
     }
     room.members.delete(playerId);
-  } else {
-    scheduleForfeit(room, playerId);
+  }
+
+  if ((room.sessions.size === 0 && room.graceTimers.size === 0) || room.members.size === 0) {
+    await closeRoom(room, 'Tất cả người chơi đã rời phòng.');
+    reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: true });
+    return;
   }
 
   reply(session, Opcode.LEAVE_ROOM_RES, payload, { success: true });
@@ -787,6 +1201,14 @@ async function handleFrame(session: ClientSession, opcode: number, payload: Reco
     case Opcode.START_GAME_REQ:
       if (session.roomId) await withRoomLock(session.roomId, () => startGame(session, payload));
       else await startGame(session, payload);
+      break;
+    case Opcode.KICK_PLAYER_REQ:
+      if (session.roomId) await withRoomLock(session.roomId, () => kickPlayer(session, payload));
+      else await kickPlayer(session, payload);
+      break;
+    case Opcode.CHAT_MSG_REQ:
+      if (session.roomId) await withRoomLock(session.roomId, () => sendChatMessage(session, payload));
+      else await sendChatMessage(session, payload);
       break;
     case Opcode.PLAY_CARDS_REQ:
       if (session.roomId) await withRoomLock(session.roomId, () => handlePlay(session, payload));

@@ -34,16 +34,32 @@ interface ElectronAuthAPI {
   listMyRooms: () => Promise<Array<{
     id: string;
     roomCode: string;
+    name?: string | null;
     hostId: string;
     maxPlayers: number;
     status: string;
     playerCount: number;
     isMember: boolean;
   }>>;
-  joinGameRoom: (roomCode: string) => Promise<{ success: boolean; room?: Record<string, unknown> }>;
+  listMyHistory: () => Promise<Array<{
+    id: string;
+    roomCode: string;
+    roomName: string | null;
+    mode: string;
+    maxPlayers: number;
+    status: string;
+    createdAt: string;
+    startedAt: string | null;
+    endedAt: string | null;
+    resultStatus: string;
+    placement: number | null;
+  }>>;
+  joinGameRoom: (roomCode: string) => Promise<{ success: boolean; message?: string; room?: Record<string, unknown> }>;
   updateGameToken: (accessToken: string) => Promise<void>;
   setGameReady: (isReady: boolean) => Promise<Record<string, unknown>>;
   startGame: () => Promise<Record<string, unknown>>;
+  kickGamePlayer: (playerId: string) => Promise<Record<string, unknown>>;
+  sendRoomChatMessage: (message: string) => Promise<Record<string, unknown>>;
   playCards: (cards: number[]) => Promise<Record<string, unknown>>;
   passTurn: () => Promise<Record<string, unknown>>;
   leaveGameRoom: () => Promise<void>;
