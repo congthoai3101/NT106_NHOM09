@@ -830,12 +830,47 @@ document.addEventListener('DOMContentLoaded', () => {
       const card = document.createElement('article');
       card.className = `room-card${isFull ? ' room-full' : ''}`;
       card.dataset.status = room.status === 'PLAYING' ? 'playing' : isFull ? 'full' : 'open';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+
+      const preview = document.createElement('div');
+      preview.className = 'room-table-preview';
+      const oval = document.createElement('div');
+      oval.className = 'room-table-oval';
+      const avatarPresets = [
+        '../../assets/avatars/avatar_chibi_girl.jpg',
+        '../../assets/avatars/avatar_chibi_boy.jpg',
+        '../../assets/avatars/avatar_lucky_cat.jpg',
+        '../../assets/avatars/avatar_chibi_ace.jpg'
+      ];
+
+      for (let index = 0; index < room.maxPlayers; index++) {
+        const seat = document.createElement('span');
+        seat.className = `room-preview-seat seat-position-${index + 1}`;
+        if (index < room.playerCount) {
+          const image = document.createElement('img');
+          image.src = avatarPresets[index % avatarPresets.length];
+          image.alt = '';
+          seat.append(image);
+          const online = document.createElement('i');
+          seat.append(online);
+        } else {
+          seat.classList.add('empty-preview-seat');
+        }
+        oval.append(seat);
+      }
+
+      const deck = document.createElement('div');
+      deck.className = 'room-preview-deck';
+      deck.innerHTML = '<span>5</span><span>8</span><span>♠</span>';
+      preview.append(oval, deck);
 
       const info = document.createElement('div');
       info.className = 'room-info';
       const title = document.createElement('h3');
       const roomName = typeof room.name === 'string' ? room.name.trim() : '';
       title.textContent = roomName ? `${roomName} - ${room.roomCode}` : `Phòng ${room.roomCode}`;
+      card.setAttribute('aria-label', `Mở ${title.textContent}`);
       const subtitle = document.createElement('p');
       subtitle.textContent = `${room.hostId === currentUserId ? 'Chủ phòng' : 'Thành viên'} · ${room.maxPlayers === 2 ? 'Đấu đôi' : 'Đấu 4 người'}`;
       info.append(title, subtitle);
@@ -868,6 +903,7 @@ document.addEventListener('DOMContentLoaded', () => {
       joinButton.textContent = currentRoom?.id === room.id ? 'Mở phòng' : 'Vào phòng';
       joinButton.disabled = (room.status !== 'WAITING' && currentRoom?.id !== room.id) ||
         (room.playerCount >= room.maxPlayers && !room.isMember);
+      joinButton.addEventListener('click', (event) => event.stopPropagation());
       joinButton.addEventListener('click', () => {
         if (currentRoom?.id === room.id) {
           showScreen(currentRoom.status === 'PLAYING' ? 'table' : 'waiting-room');
@@ -875,7 +911,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         void openRoom(room.roomCode, joinButton);
       });
-      card.append(info, players, status, joinButton);
+
+      const activateCard = () => {
+        if (joinButton.disabled) return;
+        if (currentRoom?.id === room.id) {
+          showScreen(currentRoom.status === 'PLAYING' ? 'table' : 'waiting-room');
+          return;
+        }
+        void openRoom(room.roomCode, joinButton);
+      };
+      card.addEventListener('click', activateCard);
+      card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          activateCard();
+        }
+      });
+      card.append(preview, info, players, status, joinButton);
       roomGrid.append(card);
     }
 
@@ -946,6 +998,8 @@ document.addEventListener('DOMContentLoaded', () => {
     button.addEventListener('click', () => {
       if (button.dataset.action === 'Nhập mã phòng') {
         openJoinModal();
+      } else if (button.dataset.nav === 'Bảng xếp hạng') {
+        showScreen('leaderboard');
       } else {
         openCreateRoomModal();
       }

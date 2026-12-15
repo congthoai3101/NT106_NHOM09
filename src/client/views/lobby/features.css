@@ -111,10 +111,13 @@
   min-height: 136px; padding: 16px 8px 12px;
   border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: var(--bg);
 }
-.waiting-seat.host-seat { border-style: solid; border-color: var(--accent); background: var(--surface-2); }
-.waiting-seat.ready-seat { border-style: solid; border-color: var(--accent); }
-.waiting-seat.not-ready-seat { border-color: var(--danger); animation: waiting-seat-not-ready 1s ease-in-out infinite; }
-.waiting-seat.disconnected-seat { border-style: solid; border-color: var(--danger); opacity: .7; }
+.waiting-seat.host-seat { border-style: solid; border-color: #d9ad67; background: rgba(217, 173, 103, .14); }
+.waiting-seat.ready-seat { border-style: solid; border-color: #22c982; background: rgba(34, 201, 130, .18); }
+.waiting-seat.ready-seat.host-seat { border-style: solid; border-color: #22c982; background: rgba(34, 201, 130, .18); }
+.waiting-seat.not-ready-seat { border-style: solid; border-color: #e8b84b; background: rgba(232, 184, 75, .16); animation: waiting-seat-not-ready 1s ease-in-out infinite; }
+.waiting-seat.not-ready-seat.host-seat { border-style: solid; border-color: #e8b84b; background: rgba(232, 184, 75, .16); }
+.waiting-seat.disconnected-seat { border-style: solid; border-color: #e56b6b; background: rgba(229, 107, 107, .16); }
+.waiting-seat.disconnected-seat.host-seat { border-style: solid; border-color: #e56b6b; background: rgba(229, 107, 107, .16); }
 .waiting-seat:not(.host-seat):not(.occupied-seat) { justify-content: center; }
 .waiting-seat.occupied-seat { animation: waiting-seat-enter .22s ease-out both; }
 .waiting-avatar { display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; border-radius: 50%; background: var(--surface-3); color: var(--text-2); font-size: 20px; font-weight: 600; }
@@ -133,8 +136,8 @@
 .leave-room-button { min-height: 36px; padding: 0 12px; font-size: 13px; }
 @keyframes waiting-seat-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes waiting-seat-not-ready {
-  0%, 100% { border-color: var(--danger); box-shadow: 0 0 0 0 var(--danger-soft); }
-  50% { border-color: rgba(229, 107, 107, .3); box-shadow: 0 0 0 3px var(--danger-soft); }
+  0%, 100% { border-color: #e8b84b; box-shadow: 0 0 0 0 rgba(232, 184, 75, .16); }
+  50% { border-color: rgba(232, 184, 75, .55); box-shadow: 0 0 0 3px rgba(232, 184, 75, .16); }
 }
 .ready-attention:not(:disabled) { animation: ready-button-attention .8s ease-in-out infinite; }
 @keyframes ready-button-attention {
