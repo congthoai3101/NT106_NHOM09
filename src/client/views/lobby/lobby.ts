@@ -585,7 +585,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function applyRoom(value: unknown): void {
+  function applyRoom(value: unknown, targetScreen: 'waiting-room' | 'table' = 'waiting-room'): void {
     if (!value || typeof value !== 'object') return;
     const payload = value as Record<string, unknown>;
     const roomData = (payload.room && typeof payload.room === 'object' ? payload.room : payload) as Partial<RoomView>;
@@ -605,7 +605,7 @@ document.addEventListener('DOMContentLoaded', () => {
     localStorage.setItem('currentRoomCode', currentRoom.roomCode);
     renderRooms();
     renderRoomSeats();
-    showScreen('waiting-room');
+    showScreen(targetScreen);
   }
 
   function updateGameControls(): void {
@@ -718,7 +718,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (typeof payload.nextTurnPlayerId === 'string') currentTurnPlayerId = payload.nextTurnPlayerId;
       updateGameControls();
     } else if (opcode === 3011 && typeof payload.playerId === 'string') {
-      document.getElementById('gameTableCards')!.textContent = 'Người chơi đã bỏ lượt';
+      const actorName = currentRoom?.players.find((player) => player.id === payload.playerId)?.username || 'Người chơi';
+      document.getElementById('gameTableCards')!.textContent = payload.automatic === true
+        ? `${actorName} hết giờ — tự động bỏ lượt`
+        : `${actorName} đã bỏ lượt`;
       if (typeof payload.nextTurnPlayerId === 'string') currentTurnPlayerId = payload.nextTurnPlayerId;
       updateGameControls();
     } else if (opcode === 3013 && typeof payload.leaderPlayerId === 'string') {
@@ -726,6 +729,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('gameTableCards')!.textContent = 'Vòng mới — bài giữa bàn đã được bỏ';
       updateGameControls();
     } else if (opcode === 3017) {
+      localStorage.removeItem('currentRoomCode');
       if (currentRoom) {
         currentRoom.status = 'FINISHED';
         renderRoomSeats();
@@ -736,7 +740,8 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('handStatus')!.textContent = 'Ván đấu đã kết thúc';
       showToast('Ván đấu đã kết thúc.');
     } else if (opcode === 1006 && payload.success === true) {
-      applyRoom(payload.room);
+      const hasCards = Array.isArray(payload.myCards);
+      applyRoom(payload.room, hasCards ? 'table' : 'waiting-room');
       if (Array.isArray(payload.myCards)) {
         myCards = payload.myCards.filter((card): card is number => Number.isInteger(card));
         currentTurnPlayerId = String(payload.currentTurnPlayerId || '');
