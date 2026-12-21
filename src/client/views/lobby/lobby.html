@@ -47,9 +47,11 @@
 
   <div class="workspace">
     <header class="topbar">
-      <div class="breadcrumb">Đồ án phục vụ môn học</div>
+      <div class="breadcrumb">
+        <span class="top-brand-mark" aria-hidden="true">♠</span>
+        <span class="top-brand-name"><strong>TIẾN LÊN</strong><small>MIỀN NAM</small></span>
+      </div>
       <div class="topbar-right">
-        <div class="coin-balance" title="Số xu hiện có"><span class="coin-icon" aria-hidden="true">₵</span><strong>—</strong><small>xu</small></div>
         <button class="icon-button notification-button" type="button" id="notificationButton" aria-label="Thông báo" title="Thông báo">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg>
         </button>
@@ -77,8 +79,8 @@
       <section class="welcome-section">
         <div class="page-header">
           <div>
-            <h1>Sảnh chơi</h1>
-            <p>Xin chào, <span id="welcomeName">Người chơi</span></p>
+            <h1>Chào <span id="welcomeName">Người chơi</span>,<br></h1>
+            <p>Đồ án phục vụ môn học.</p>
           </div>
         </div>
         <div class="lobby-actions-row">
@@ -87,8 +89,12 @@
             <span>Tạo phòng</span>
           </button>
           <button class="secondary-button action-card join-action" type="button" data-action="Nhập mã phòng">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></svg>
-            <span>Nhập mã phòng</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+            <span>Tham gia nhanh</span>
+          </button>
+          <button class="secondary-button action-card ranking-action" type="button" data-nav="Bảng xếp hạng">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H3v2a4 4 0 0 0 4 4M17 6h4v2a4 4 0 0 1-4 4"/></svg>
+            <span>Bảng xếp hạng</span>
           </button>
         </div>
       </section>
@@ -286,8 +292,6 @@
         <input class="lobby-input" id="roomNameInput" type="text" maxlength="32" placeholder="Ví dụ: Hội bạn thân" value="Bàn Tiến Lên" required>
         <label class="field-label" for="roomCapacity">Số người chơi</label>
         <select class="lobby-input" id="roomCapacity"><option value="2">Đấu 2 người</option><option value="4" selected>Đấu 4 người</option></select>
-        <label class="field-label" for="roomVisibility">Quyền riêng tư</label>
-        <select class="lobby-input" id="roomVisibility"><option value="private">Phòng riêng — cần mã mời</option><option value="public">Phòng công khai</option></select>
         <div class="setting-note"><p><strong>Luật Tiến Lên Miền Nam</strong><small id="roomModeDescription">Đấu 4 người · 13 lá mỗi người · Chặt heo theo luật chuẩn</small></p></div>
         <div class="modal-actions">
           <button class="secondary-button" type="button" id="createRoomCancelButton">Hủy</button>
