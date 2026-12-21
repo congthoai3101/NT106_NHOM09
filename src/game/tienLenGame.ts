@@ -20,17 +20,41 @@ export interface Combination {
   strength: number;
 }
 
+// Trạng thái ván đấu
 export interface TienLenGame {
   matchId: string;
   players: GamePlayer[];
-  hands: Map<string, number[]>;
+  hands: Map<string, number[]>; // bài trên tay của player
   turnIndex: number;
   leaderIndex: number;
   lastPlay: { playerId: string; combination: Combination } | null;
   passedPlayerIds: Set<string>;
-  standings: string[];
+  finishedStandings: string[]; // nguoi choi danh het bai hop le.
+  forfeitedStandings: string[]; // nguoi choi bo cuoc
   firstPlay: boolean;
 }
+
+// Trạng thái cuối ván của từng người chơi dùng chung với TCP Server & DB RPC
+export type MatchPlayerStatus = 'FINISHED' | 'FORFEIT';
+
+// Kết quả tổng kết 1 người chơi khi ván kết thúc (sẽ gửi trong GAME_OVER_BC)
+export interface MatchPlayerResult {
+  playerId: string;
+  username: string;
+  placement: number;          // Thứ hạng 1..4 (hoặc 1..2)
+  title: string;              // 'Nhất' | 'Nhì' | 'Ba' | 'Bét'
+  status: MatchPlayerStatus;
+  pointsEarned: number;       // Luôn >= 0; nếu status === 'FORFEIT' thì bắt buộc = 0
+  remainingCards: number[];   // Các lá bài còn trên tay lúc hết ván (để lật bài công khai)
+}
+
+// Bảng điểm nền (chỉ cộng, không trừ) và nhãn thứ hạng theo đặc tả mục 2.1
+const PLACEMENT_TITLES = ['Nhất', 'Nhì', 'Ba', 'Bét'] as const;
+
+const BASE_POINTS_BY_PLAYER_COUNT: Record<number, readonly number[]> = {
+  2: [10, 0],
+  4: [15, 10, 5, 0]
+};
 
 export class GameRuleError extends Error {
   constructor(public readonly errorCode: number, message: string) {
@@ -139,26 +163,56 @@ export function createGame(players: GamePlayer[], deck = shuffledDeck()): TienLe
     leaderIndex: firstPlayer,
     lastPlay: null,
     passedPlayerIds: new Set(),
-    standings: [],
+    finishedStandings: [],
+    forfeitedStandings: [],
     firstPlay: true
   };
 }
 
+/*
+- Lấy danh sách player còn chơi.
+- phục vu cho hàm finishIfComplete, getFinalStandings, closeRoom
+*/
+export function getActivePlayers(game: TienLenGame): GamePlayer[] {
+  return game.players.filter(
+    (player) => !game.finishedStandings.includes(player.id) && !game.forfeitedStandings.includes(player.id)
+  );
+}
+
+/**
+ * Kiểm tra người chơi đã rời khỏi ván (đánh hết bài hoặc bị xử bỏ cuộc) hay chưa.
+ */
+function isPlayerEliminated(game: TienLenGame, playerId: string): boolean {
+  return game.finishedStandings.includes(playerId) || game.forfeitedStandings.includes(playerId);
+}
+
+/**
+ * Ghép bảng thứ hạng cuối cùng (từ hạng 1 -> N) mà không làm biến đổi mảng gốc.
+ * Thứ tự: người đánh hết bài (trước -> sau) -> người còn trụ lại -> người bỏ cuộc (sau -> trước).
+ */
+export function getFinalStandings(game: TienLenGame): string[] {
+  const activeIds = getActivePlayers(game).map((player) => player.id);
+  const reversedForfeits = [...game.forfeitedStandings].reverse();
+  return [...game.finishedStandings, ...activeIds, ...reversedForfeits];
+}
+
+/**
+ * Tìm chỉ số ghế kế tiếp theo vòng tròn của người chơi vẫn còn đang thi đấu.
+ */
 function nextActiveIndex(game: TienLenGame, fromIndex: number): number {
   for (let offset = 1; offset <= game.players.length; offset++) {
     const index = (fromIndex + offset) % game.players.length;
-    if (!game.standings.includes(game.players[index].id)) return index;
+    if (!isPlayerEliminated(game, game.players[index].id)) return index;
   }
   return fromIndex;
 }
 
+/**
+ * Kiểm tra ván đã kết thúc chưa (còn <= 1 người chơi đang thi đấu).
+ * Không tự đẩy người còn lại vào finishedStandings để phân biệt với trường hợp cả phòng rời/rớt mạng (CANCELLED).
+ */
 function finishIfComplete(game: TienLenGame): boolean {
-  const activePlayers = game.players.filter((player) => !game.standings.includes(player.id));
-  if (activePlayers.length <= 1) {
-    if (activePlayers.length === 1) game.standings.push(activePlayers[0].id);
-    return true;
-  }
-  return false;
+  return getActivePlayers(game).length <= 1;
 }
 
 export function playCards(game: TienLenGame, playerId: string, cards: number[]): {
@@ -188,8 +242,9 @@ export function playCards(game: TienLenGame, playerId: string, cards: number[]):
   game.passedPlayerIds.clear();
   game.firstPlay = false;
 
-  if (game.hands.get(playerId)?.length === 0 && !game.standings.includes(playerId)) {
-    game.standings.push(playerId);
+  // Ghi nhận người chơi đánh hết bài hợp lệ theo đúng thứ tự về đích
+  if (game.hands.get(playerId)?.length === 0 && !game.finishedStandings.includes(playerId)) {
+    game.finishedStandings.push(playerId);
   }
 
   const finished = finishIfComplete(game);
@@ -211,12 +266,16 @@ export function passTurn(game: TienLenGame, playerId: string): {
   game.passedPlayerIds.add(playerId);
   const nextIndex = nextActiveIndex(game, game.turnIndex);
   const activeOpponents = game.players.filter((entry) =>
-    entry.id !== game.lastPlay?.playerId && !game.standings.includes(entry.id)
+    entry.id !== game.lastPlay?.playerId && !isPlayerEliminated(game, entry.id)
   );
   const everyonePassed = activeOpponents.every((entry) => game.passedPlayerIds.has(entry.id));
 
   if (everyonePassed) {
-    game.turnIndex = game.players.findIndex((entry) => entry.id === game.lastPlay?.playerId);
+    const lastPlayIndex = game.players.findIndex((entry) => entry.id === game.lastPlay?.playerId);
+    // Nếu người đánh cuối đã về bài hoặc bỏ cuộc, nhường quyền mở vòng cho người đang chơi kế tiếp
+    game.turnIndex = lastPlayIndex >= 0 && !isPlayerEliminated(game, game.players[lastPlayIndex].id)
+      ? lastPlayIndex
+      : nextIndex;
     game.leaderIndex = game.turnIndex;
     game.lastPlay = null;
     game.passedPlayerIds.clear();
@@ -262,24 +321,55 @@ export function handleTurnTimeout(game: TienLenGame, playerId: string): {
   };
 }
 
+/**
+ * Xử lý người chơi bỏ cuộc hoặc mất kết nối quá thời gian ân hạn 30s.
+ * Đẩy vào `forfeitedStandings` để không bao giờ bị xếp nhầm lên trên người đánh hết bài.
+ * Trả về `true` nếu ván đấu kết thúc sau khi xử lý.
+ */
 export function forfeitDisconnectedPlayer(game: TienLenGame, playerId: string): boolean {
   const playerIndex = game.players.findIndex((player) => player.id === playerId);
-  if (playerIndex < 0 || game.standings.includes(playerId)) return finishIfComplete(game);
+  if (playerIndex < 0 || isPlayerEliminated(game, playerId)) return finishIfComplete(game);
 
-  if (game.players.length === 2) {
-    const winner = game.players.find((player) => player.id !== playerId && !game.standings.includes(player.id));
-    if (winner) game.standings.push(winner.id);
-    game.standings.push(playerId);
-    return true;
+  // Nếu người rời ván giữ 3 Bích ở lượt đầu thì mở ràng buộc để người kế tiếp đánh tự do
+  if (game.firstPlay && game.hands.get(playerId)?.includes(0)) {
+    game.firstPlay = false;
   }
 
-  if (game.firstPlay && game.hands.get(playerId)?.includes(0)) game.firstPlay = false;
-  game.standings.push(playerId);
+  game.forfeitedStandings.push(playerId);
+
+  if (finishIfComplete(game)) return true;
+
   if (game.players[game.turnIndex].id === playerId) {
     game.turnIndex = nextActiveIndex(game, playerIndex);
     game.leaderIndex = game.turnIndex;
   }
-  return finishIfComplete(game);
+
+  return false;
+}
+
+/**
+ * Tính bảng kết quả cuối ván (thứ hạng, nhãn, trạng thái, điểm cộng và bài còn lại).
+ * Quy tắc cứng: người chơi FORFEIT luôn nhận 0 điểm bất kể placement cuối cùng.
+ */
+export function calculateMatchResults(game: TienLenGame): MatchPlayerResult[] {
+  const finalOrder = getFinalStandings(game);
+  const basePoints = BASE_POINTS_BY_PLAYER_COUNT[game.players.length] ?? BASE_POINTS_BY_PLAYER_COUNT[4];
+
+  return finalOrder.map((playerId, index) => {
+    const player = game.players.find((entry) => entry.id === playerId);
+    const isForfeit = game.forfeitedStandings.includes(playerId);
+    const status: MatchPlayerStatus = isForfeit ? 'FORFEIT' : 'FINISHED';
+
+    return {
+      playerId,
+      username: player?.username ?? playerId,
+      placement: index + 1,
+      title: PLACEMENT_TITLES[index] ?? 'Bét',
+      status,
+      pointsEarned: isForfeit ? 0 : (basePoints[index] ?? 0),
+      remainingCards: [...(game.hands.get(playerId) ?? [])]
+    };
+  });
 }
 
 export function buildPlayerCounts(game: TienLenGame): Record<string, number> {
