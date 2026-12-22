@@ -15,6 +15,7 @@ export interface GameHistoryPlayer {
   username: string;
   status: 'WAITING' | 'PLAYING' | 'LEFT' | 'CANCELLED' | 'FINISHED' | 'FORFEIT';
   placement?: number | null;
+  pointsEarned?: number;
   endedAt?: string | null;
 }
 
@@ -63,6 +64,9 @@ export async function ensureGameHistorySession(
   if (error) throw new Error(`Không thể khởi tạo lịch sử phòng: ${error.message}`);
 }
 
+/**
+ * Thêm hoặc cập nhật kết quả/trạng thái của một người chơi trong game_session_players.
+ */
 export async function upsertGameHistoryPlayer(
   client: SupabaseClient,
   sessionId: string,
@@ -74,6 +78,7 @@ export async function upsertGameHistoryPlayer(
     username: player.username,
     status: player.status,
     placement: player.placement ?? null,
+    ...(player.pointsEarned !== undefined ? { points_earned: player.pointsEarned } : {}),
     left_at: player.endedAt ?? null
   }, { onConflict: 'session_id,player_id' });
 

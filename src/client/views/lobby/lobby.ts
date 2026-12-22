@@ -50,6 +50,40 @@ interface MatchHistoryView {
   endedAt: string | null;
   resultStatus: string;
   placement: number | null;
+  pointsEarned: number;
+}
+
+type LeaderboardPeriodView = 'week' | 'month' | 'all';
+
+interface LeaderboardEntryView {
+  rank: number;
+  playerId: string;
+  username: string;
+  avatarUrl: string | null;
+  matchesPlayed: number;
+  matchesWon: number;
+  winRate: number;
+  totalPoints: number;
+}
+
+interface GameOverStandingView {
+  playerId: string;
+  username?: string;
+  avatarUrl?: string | null;
+  placement: number;
+  title?: string;
+  status?: 'FINISHED' | 'FORFEIT';
+  pointsEarned?: number;
+  totalPoints?: number | null;
+  remainingCards?: number[];
+}
+
+interface GameOverPayloadView {
+  matchId?: string;
+  mode?: string;
+  endedAt?: string;
+  persisted?: boolean;
+  standings?: GameOverStandingView[];
 }
 
 const cardRanks = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
@@ -79,6 +113,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const mainContent = document.querySelector<HTMLElement>('.main-content')!;
   const historyList = document.getElementById('historyList') as HTMLDivElement;
   const refreshHistoryButton = document.getElementById('refreshHistoryButton') as HTMLButtonElement;
+  const rankingList = document.getElementById('rankingList') as HTMLDivElement;
+  const rankingMePin = document.getElementById('rankingMePin') as HTMLDivElement;
+  const refreshLeaderboardButton = document.getElementById('refreshLeaderboardButton') as HTMLButtonElement;
+  const periodButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.period-button[data-period]'));
+  const gameOverModal = document.getElementById('gameOverModal') as HTMLDivElement;
+  const gameOverSubtitle = document.getElementById('gameOverSubtitle') as HTMLElement;
+  const gameOverPersistWarning = document.getElementById('gameOverPersistWarning') as HTMLDivElement;
+  const gameOverStandings = document.getElementById('gameOverStandings') as HTMLTableSectionElement;
+  const gameOverHistoryButton = document.getElementById('gameOverHistoryButton') as HTMLButtonElement;
+  const gameOverLeaderboardButton = document.getElementById('gameOverLeaderboardButton') as HTMLButtonElement;
+  const gameOverLobbyButton = document.getElementById('gameOverLobbyButton') as HTMLButtonElement;
   const roomCapacity = document.getElementById('roomCapacity') as HTMLSelectElement;
   const roomModeDescription = document.getElementById('roomModeDescription') as HTMLElement;
   const createRoomModal = document.getElementById('createRoomModal') as HTMLDivElement;
@@ -92,6 +137,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentUserId = '';
   let roomListLoadedFor = '';
   let historyLoadPending = false;
+  let activeLeaderboardPeriod: LeaderboardPeriodView = 'all';
+  let leaderboardRequestSeq = 0;
+  let showingGameOver = false;
   let roomChatMessages: RoomChatMessageView[] = [];
   let chatSendPending = false;
   let myCards: number[] = [];
@@ -298,6 +346,266 @@ document.addEventListener('DOMContentLoaded', () => {
       item.classList.toggle('active', item.dataset.nav === activeNav);
     });
     if (screenName === 'history') void refreshMatchHistory();
+    if (screenName === 'leaderboard') void refreshLeaderboard(activeLeaderboardPeriod);
+  }
+
+  /**
+   * Tạo huy hiệu số hạng (Vàng/Bạc/Đồng cho Top 1-2-3, số thường cho hạng sau).
+   */
+  function createRankBadge(rank: number): HTMLSpanElement {
+    const badge = document.createElement('span');
+    const tier = rank === 1 ? '1' : rank === 2 ? '2' : rank === 3 ? '3' : 'n';
+    badge.className = `rank-badge rank-badge-${tier}`;
+    badge.textContent = String(rank);
+    return badge;
+  }
+
+  /**
+   * Tạo nhãn "Bạn" để đánh dấu dòng của người chơi hiện tại.
+   */
+  function createMeTag(): HTMLSpanElement {
+    const tag = document.createElement('span');
+    tag.className = 'me-tag';
+    tag.textContent = 'Bạn';
+    return tag;
+  }
+
+  /**
+   * Hiển thị trạng thái loading, rỗng hoặc lỗi (kèm nút thử lại) trên Bảng xếp hạng.
+   */
+  function renderLeaderboardState(title: string, message = '', showRetry = false): void {
+    const state = document.createElement('div');
+    state.className = 'ranking-state';
+    const heading = document.createElement('strong');
+    heading.textContent = title;
+    state.append(heading);
+    if (message) {
+      const description = document.createElement('p');
+      description.textContent = message;
+      state.append(description);
+    }
+    if (showRetry) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'secondary-button';
+      retry.textContent = 'Tải lại';
+      retry.addEventListener('click', () => void refreshLeaderboard(activeLeaderboardPeriod));
+      state.append(retry);
+    }
+    rankingList.replaceChildren(state);
+    rankingMePin.hidden = true;
+    rankingMePin.replaceChildren();
+  }
+
+  /**
+   * Tạo 1 dòng người chơi trên Bảng xếp hạng.
+   */
+  function createLeaderboardRow(entry: LeaderboardEntryView): HTMLDivElement {
+    const row = document.createElement('div');
+    const isMe = entry.playerId === currentUserId;
+    row.className = `ranking-row${isMe ? ' is-me' : ''}`;
+
+    const rankCell = document.createElement('div');
+    rankCell.append(createRankBadge(entry.rank));
+
+    const playerCell = document.createElement('div');
+    playerCell.className = 'ranking-player';
+    const avatar = document.createElement('span');
+    avatar.className = 'ranking-avatar';
+    if (entry.avatarUrl && /^https?:\/\//i.test(entry.avatarUrl)) {
+      const img = document.createElement('img');
+      img.src = entry.avatarUrl;
+      img.alt = '';
+      avatar.append(img);
+    } else {
+      avatar.textContent = (entry.username || '?').trim().charAt(0).toUpperCase();
+    }
+    const name = document.createElement('span');
+    name.className = 'ranking-name';
+    name.textContent = entry.username;
+    playerCell.append(avatar, name);
+    if (isMe) playerCell.append(createMeTag());
+
+    const played = document.createElement('span');
+    played.className = 'ranking-num';
+    played.textContent = String(entry.matchesPlayed);
+
+    const winRate = document.createElement('span');
+    winRate.className = 'ranking-num';
+    winRate.textContent = `${Number(entry.winRate).toFixed(1)}%`;
+
+    const points = document.createElement('span');
+    points.className = 'ranking-points';
+    points.textContent = String(entry.totalPoints);
+
+    row.append(rankCell, playerCell, played, winRate, points);
+    return row;
+  }
+
+  /**
+   * Render danh sách Bảng xếp hạng và ghim dòng bản thân ở đáy nếu nằm ngoài trang hiện tại.
+   */
+  function renderLeaderboard(entries: LeaderboardEntryView[], me: LeaderboardEntryView | null): void {
+    if (!entries.length) {
+      renderLeaderboardState(
+        'Chưa có bảng xếp hạng',
+        'Chưa có ván PvP hoàn thành nào trong kỳ lọc này.'
+      );
+      return;
+    }
+
+    rankingList.replaceChildren(...entries.map(createLeaderboardRow));
+    const meVisibleInList = me ? entries.some((entry) => entry.playerId === me.playerId) : true;
+    if (me && !meVisibleInList) {
+      rankingMePin.replaceChildren(createLeaderboardRow(me));
+      rankingMePin.hidden = false;
+    } else {
+      rankingMePin.hidden = true;
+      rankingMePin.replaceChildren();
+    }
+  }
+
+  /**
+   * Tải Bảng xếp hạng theo kỳ lọc, bỏ qua kết quả cũ nếu người chơi đã bấm đổi kỳ nhanh hơn.
+   */
+  async function refreshLeaderboard(period: LeaderboardPeriodView): Promise<void> {
+    const requestId = ++leaderboardRequestSeq;
+    activeLeaderboardPeriod = period;
+    periodButtons.forEach((button) => {
+      button.classList.toggle('selected', button.dataset.period === period);
+    });
+    refreshLeaderboardButton.disabled = true;
+    renderLeaderboardState('Đang tải bảng xếp hạng...');
+
+    try {
+      if (!window.electronAuth) throw new Error('Không thể kết nối dịch vụ bảng xếp hạng.');
+      const data = await window.electronAuth.getLeaderboard(period, 50, 0);
+      if (requestId !== leaderboardRequestSeq) return;
+      renderLeaderboard(data.entries, data.me);
+    } catch (error) {
+      if (requestId !== leaderboardRequestSeq) return;
+      renderLeaderboardState(
+        'Không thể tải bảng xếp hạng',
+        error instanceof Error ? error.message : 'Vui lòng thử lại sau.',
+        true
+      );
+    } finally {
+      if (requestId === leaderboardRequestSeq) {
+        refreshLeaderboardButton.disabled = false;
+      }
+    }
+  }
+
+  /**
+   * Định dạng nhãn thứ hạng trên UI (2p dùng Thắng/Thua, 4p dùng Nhất/Nhì/Ba/Bét).
+   */
+  function getPlacementTitle(placement: number, isDuel: boolean, forHistory = false): string {
+    if (isDuel) return placement === 1 ? 'Thắng' : 'Thua';
+    const labels = forHistory
+      ? ['Về nhất', 'Về nhì', 'Về ba', 'Về tư']
+      : ['Nhất', 'Nhì', 'Ba', 'Bét'];
+    return labels[placement - 1] ?? (forHistory ? 'Về tư' : 'Bét');
+  }
+
+  /**
+   * Đóng modal Tổng kết cuối ván và gỡ cờ showingGameOver.
+   */
+  function closeGameOverModal(): void {
+    showingGameOver = false;
+    gameOverModal.hidden = true;
+  }
+
+  /**
+   * Render thẻ mini-card cho các lá bài còn lại trên tay ở cuối ván.
+   */
+  function createRemainingCardsCell(cards: number[]): HTMLElement {
+    const wrapper = document.createElement('div');
+    if (!cards.length) {
+      const empty = document.createElement('span');
+      empty.className = 'game-over-empty-hand';
+      empty.textContent = 'Hết bài';
+      wrapper.append(empty);
+      return wrapper;
+    }
+
+    wrapper.className = 'game-over-cards';
+    for (const card of cards) {
+      if (!Number.isInteger(card) || card < 0 || card > 51) continue;
+      const chip = document.createElement('span');
+      const isRed = card % 4 >= 2;
+      chip.className = `mini-card${isRed ? ' red-card' : ''}`;
+      chip.textContent = `${cardRanks[Math.floor(card / 4)]}${cardSuits[card % 4]}`;
+      wrapper.append(chip);
+    }
+    return wrapper;
+  }
+
+  /**
+   * Mở modal Tổng kết cuối ván với bảng 6 cột từ dữ liệu GAME_OVER_BC (3017).
+   */
+  function openGameOverModal(payload: GameOverPayloadView): void {
+    const standings = Array.isArray(payload.standings)
+      ? [...payload.standings].sort((a, b) => a.placement - b.placement)
+      : [];
+    const isDuel = payload.mode === '2p' || standings.length === 2;
+    const matchTag = typeof payload.matchId === 'string' ? payload.matchId.slice(0, 6) : '';
+    gameOverSubtitle.textContent = matchTag
+      ? `Chế độ ${isDuel ? '2' : '4'} người · Mã ván #${matchTag}`
+      : `Chế độ ${isDuel ? '2' : '4'} người`;
+    gameOverPersistWarning.hidden = payload.persisted !== false;
+
+    const rows = standings.map((entry) => {
+      const tr = document.createElement('tr');
+      const isMe = entry.playerId === currentUserId;
+      if (isMe) tr.className = 'is-me';
+
+      const rankTd = document.createElement('td');
+      const rankWrap = document.createElement('span');
+      rankWrap.className = 'game-over-rank-cell';
+      const rankTitle = document.createElement('span');
+      rankTitle.textContent = getPlacementTitle(entry.placement, isDuel, false);
+      rankWrap.append(createRankBadge(entry.placement), rankTitle);
+      rankTd.append(rankWrap);
+
+      const playerTd = document.createElement('td');
+      const playerWrap = document.createElement('span');
+      playerWrap.className = 'game-over-player-cell';
+      const playerName = document.createElement('span');
+      playerName.textContent = entry.username ||
+        currentRoom?.players.find((player) => player.id === entry.playerId)?.username ||
+        entry.playerId;
+      playerWrap.append(playerName);
+      if (isMe) playerWrap.append(createMeTag());
+      playerTd.append(playerWrap);
+
+      const statusTd = document.createElement('td');
+      const statusBadge = document.createElement('span');
+      const isForfeit = entry.status === 'FORFEIT';
+      statusBadge.className = `game-over-status ${isForfeit ? 'is-forfeit' : 'is-finished'}`;
+      statusBadge.textContent = isForfeit ? 'Bỏ cuộc' : 'Hoàn thành';
+      statusTd.append(statusBadge);
+
+      const cardsTd = document.createElement('td');
+      const remaining = Array.isArray(entry.remainingCards) ? entry.remainingCards : [];
+      cardsTd.append(createRemainingCardsCell(remaining));
+
+      const earnedTd = document.createElement('td');
+      const earned = typeof entry.pointsEarned === 'number' ? entry.pointsEarned : 0;
+      earnedTd.className = `col-num game-over-points${earned > 0 ? ' positive' : ''}`;
+      earnedTd.textContent = earned > 0 ? `+${earned}` : '0';
+
+      const totalTd = document.createElement('td');
+      const hasTotal = payload.persisted !== false && typeof entry.totalPoints === 'number';
+      totalTd.className = `col-num game-over-total${hasTotal ? '' : ' is-empty'}`;
+      totalTd.textContent = hasTotal ? String(entry.totalPoints) : '—';
+
+      tr.append(rankTd, playerTd, statusTd, cardsTd, earnedTd, totalTd);
+      return tr;
+    });
+
+    gameOverStandings.replaceChildren(...rows);
+    gameOverModal.hidden = false;
+    gameOverLobbyButton.focus();
   }
 
   function renderHistoryState(title: string, message = ''): void {
@@ -314,13 +622,16 @@ document.addEventListener('DOMContentLoaded', () => {
     historyList.replaceChildren(state);
   }
 
+  /**
+   * Chuẩn hóa nhãn kết quả & thứ hạng cho từng dòng lịch sử (2p dùng Thắng/Thua).
+   */
   function formatHistoryStatus(entry: MatchHistoryView): { label: string; key: string; rank: string } {
-    const placementLabels = ['Về nhất', 'Về nhì', 'Về ba', 'Về tư'];
+    const isDuel = entry.mode === '2p' || entry.maxPlayers === 2;
     const placementLabel = Number.isInteger(entry.placement) &&
       entry.placement !== null &&
       entry.placement >= 1 &&
       entry.placement <= entry.maxPlayers
-      ? placementLabels[entry.placement - 1]
+      ? getPlacementTitle(entry.placement, isDuel, true)
       : '';
 
     if (entry.resultStatus === 'LEFT') {
@@ -383,6 +694,12 @@ document.addEventListener('DOMContentLoaded', () => {
       rank.className = 'history-rank';
       rank.textContent = formattedStatus.rank;
 
+      const points = document.createElement('p');
+      const showPoints = entry.resultStatus === 'FINISHED' || entry.resultStatus === 'FORFEIT';
+      const earned = typeof entry.pointsEarned === 'number' ? entry.pointsEarned : 0;
+      points.className = `history-points${showPoints && earned > 0 ? ' positive' : ''}`;
+      points.textContent = showPoints ? (earned > 0 ? `+${earned}` : '0') : '—';
+
       const playedAt = document.createElement('time');
       playedAt.className = 'history-played-at';
       playedAt.dateTime = entry.endedAt || entry.startedAt || entry.createdAt;
@@ -390,7 +707,7 @@ document.addEventListener('DOMContentLoaded', () => {
       playedAt.textContent = Number.isNaN(timestamp.getTime())
         ? 'Không rõ'
         : timestamp.toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
-      card.append(details, roomCode, result, rank, playedAt);
+      card.append(details, roomCode, result, rank, points, playedAt);
       return card;
     });
     historyList.replaceChildren(...cards);
@@ -729,6 +1046,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('gameTableCards')!.textContent = 'Vòng mới — bài giữa bàn đã được bỏ';
       updateGameControls();
     } else if (opcode === 3017) {
+      showingGameOver = true;
       localStorage.removeItem('currentRoomCode');
       if (currentRoom) {
         currentRoom.status = 'FINISHED';
@@ -738,7 +1056,7 @@ document.addEventListener('DOMContentLoaded', () => {
       updateGameControls();
       document.getElementById('gameStatusText')!.textContent = 'Ván đấu kết thúc';
       document.getElementById('handStatus')!.textContent = 'Ván đấu đã kết thúc';
-      showToast('Ván đấu đã kết thúc.');
+      openGameOverModal(payload as unknown as GameOverPayloadView);
     } else if (opcode === 1006 && payload.success === true) {
       const hasCards = Array.isArray(payload.myCards);
       applyRoom(payload.room, hasCards ? 'table' : 'waiting-room');
@@ -761,8 +1079,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (opcode === 3006 || opcode === 3010 || opcode === 2014) {
       if (payload.success === false) showToast(String(payload.message || 'Thao tác không thành công.'));
     } else if (opcode === 2010) {
-      // ROOM_CLOSED_BC: chủ phòng đã đóng phòng
+      // ROOM_CLOSED_BC: luôn dọn state phòng ngầm, chỉ đá về sảnh nếu không đang hiện Tổng kết
       const closedReason = typeof payload.reason === 'string' ? payload.reason : 'Phòng đã bị đóng bởi chủ phòng.';
+      const matchEnded = payload.matchEnded === true;
       currentRoom = null;
       setChatHistory([]);
       myCards = [];
@@ -770,8 +1089,9 @@ document.addEventListener('DOMContentLoaded', () => {
       playerCardCounts = {};
       currentTurnPlayerId = '';
       localStorage.removeItem('currentRoomCode');
-      showScreen();
       void refreshMyRooms();
+      if (showingGameOver || matchEnded) return;
+      showScreen();
       showRoomClosedBanner(closedReason);
     } else if (opcode === 4999 || (payload.type && typeof payload.message === 'string')) {
       showToast(String(payload.message));
@@ -1268,6 +1588,27 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     refreshHistoryButton.addEventListener('click', () => void refreshMatchHistory());
+  refreshLeaderboardButton.addEventListener('click', () => void refreshLeaderboard(activeLeaderboardPeriod));
+  periodButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const period = button.dataset.period;
+      if (period === 'week' || period === 'month' || period === 'all') {
+        void refreshLeaderboard(period);
+      }
+    });
+  });
+  gameOverLobbyButton.addEventListener('click', () => {
+    closeGameOverModal();
+    showScreen();
+  });
+  gameOverLeaderboardButton.addEventListener('click', () => {
+    closeGameOverModal();
+    showScreen('leaderboard');
+  });
+  gameOverHistoryButton.addEventListener('click', () => {
+    closeGameOverModal();
+    showScreen('history');
+  });
   });
 
   document.querySelectorAll<HTMLButtonElement>('.friend-message').forEach((button) => {

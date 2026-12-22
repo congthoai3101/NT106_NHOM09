@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { authStore } from '../state/authStore';
-import { RoomService } from '../services/roomService';
+import { LeaderboardPeriod, RoomService } from '../services/roomService';
 import { LoginFormInput, RegisterFormInput, ForgotPasswordFormInput, AuthState, AuthResponse, ResetPasswordFormInput } from '../../shared/types/auth.types';
 
 // Expose các API điều khiển cửa sổ Frameless an toàn cho Renderer
@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('electronAuth', {
   createRoom: (name: string, maxPlayers: number) => RoomService.createRoom(name, maxPlayers),
   listMyRooms: () => RoomService.listMyRooms(),
   listMyHistory: () => RoomService.listMyHistory(),
+  getLeaderboard: (period: LeaderboardPeriod = 'all', limit = 50, offset = 0) =>
+    RoomService.getLeaderboard(period, limit, offset),
   joinGameRoom: (roomCode: string) => {
     const accessToken = authStore.getState().session?.access_token;
     if (!accessToken) return Promise.reject(new Error('Phiên đăng nhập đã hết hạn.'));

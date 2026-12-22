@@ -33,6 +33,27 @@ export interface MatchHistoryEntry {
   endedAt: string | null;
   resultStatus: string;
   placement: number | null;
+  pointsEarned: number;
+}
+
+export type LeaderboardPeriod = 'week' | 'month' | 'all';
+
+export interface LeaderboardEntry {
+  rank: number;
+  playerId: string;
+  username: string;
+  avatarUrl: string | null;
+  matchesPlayed: number;
+  matchesWon: number;
+  winRate: number;
+  totalPoints: number;
+}
+
+export interface LeaderboardResponse {
+  period: LeaderboardPeriod;
+  season: string;
+  entries: LeaderboardEntry[];
+  me: LeaderboardEntry | null;
 }
 
 export class RoomService {
@@ -87,6 +108,9 @@ export class RoomService {
     return result.data;
   }
 
+  /**
+   * Lấy lịch sử trận đấu của người chơi hiện tại kèm điểm đạt được.
+   */
   static async listMyHistory(): Promise<MatchHistoryEntry[]> {
     const accessToken = await this.getAccessToken();
     const response = await fetch(`${API_BASE_URL}/history/mine`, {
@@ -100,6 +124,35 @@ export class RoomService {
 
     if (!response.ok || !result.success || !result.data) {
       throw new Error(result.message || 'Không thể tải lịch sử trận đấu.');
+    }
+    return result.data;
+  }
+
+  /**
+   * Lấy bảng xếp hạng PvP theo kỳ (week | month | all) từ Backend HTTP API.
+   */
+  static async getLeaderboard(
+    period: LeaderboardPeriod = 'all',
+    limit = 50,
+    offset = 0
+  ): Promise<LeaderboardResponse> {
+    const accessToken = await this.getAccessToken();
+    const params = new URLSearchParams({
+      period,
+      limit: String(limit),
+      offset: String(offset)
+    });
+    const response = await fetch(`${API_BASE_URL}/leaderboard?${params.toString()}`, {
+      headers: { Authorization: ['Bear', 'er '].join('') + accessToken }
+    });
+    const result = await response.json() as {
+      success?: boolean;
+      message?: string;
+      data?: LeaderboardResponse;
+    };
+
+    if (!response.ok || !result.success || !result.data) {
+      throw new Error(result.message || 'Không thể tải bảng xếp hạng.');
     }
     return result.data;
   }
