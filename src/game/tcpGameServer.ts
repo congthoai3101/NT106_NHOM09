@@ -9,6 +9,7 @@ import {
   forfeitDisconnectedPlayer,
   GamePlayer,
   GameRuleError,
+  handleTurnTimeout,
   passTurn,
   playCards,
   TienLenGame
@@ -66,6 +67,7 @@ interface RoomRuntime {
   sessions: Map<string, ClientSession>;
   hostSupabase?: SupabaseClient;
   game?: TienLenGame;
+  starting?: boolean;
   graceTimers: Map<string, ReturnType<typeof setTimeout>>;
   forfeitedPlayers: Set<string>;
   turnTimer?: ReturnType<typeof setTimeout>;
@@ -555,24 +557,20 @@ function sendTurn(room: RoomRuntime): void {
   if (room.turnTimer) clearTimeout(room.turnTimer);
   const playerId = room.game.players[room.game.turnIndex].id;
   broadcast(room, Opcode.GAME_TURN_NOTIFY_BC, { playerId, timeLimitSeconds: 15 });
-  if (room.sessions.has(playerId)) {
-    room.turnTimer = undefined;
-    return;
-  }
 
+  // Chạy đồng hồ 15 giây cho cả người đang online (AFK) lẫn người đang mất kết nối
   const timer = setTimeout(() => {
     void withRoomLock(room.room.id, async () => {
       if (room.turnTimer !== timer) return;
       room.turnTimer = undefined;
-      if (!room.game || room.sessions.has(playerId) ||
-          room.game.players[room.game.turnIndex].id !== playerId) return;
+      if (!room.game || room.game.players[room.game.turnIndex].id !== playerId) return;
 
       try {
-        const result = passTurn(room.game, playerId);
+        const result = handleTurnTimeout(room.game, playerId);
         if (result.roundReset) {
           broadcast(room, Opcode.ROUND_RESET_BC, {
             leaderPlayerId: result.nextTurnPlayerId,
-            message: 'Người chơi mất kết nối đã hết thời gian lượt và bỏ lượt.'
+            message: 'Người chơi hết thời gian lượt và bỏ lượt. Vòng mới bắt đầu!'
           });
         } else {
           broadcast(room, Opcode.PASS_TURN_BC, {
@@ -687,8 +685,8 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
     reply(session, Opcode.START_GAME_RES, payload, { success: false, errorCode: 2003, message: 'Chỉ chủ phòng mới được bắt đầu.' });
     return;
   }
-  if (room.game || room.room.status !== 'waiting') {
-    reply(session, Opcode.START_GAME_RES, payload, { success: false, errorCode: 2004, message: 'Phòng không ở trạng thái chờ.' });
+  if (room.game || room.starting || room.room.status !== 'waiting') {
+    reply(session, Opcode.START_GAME_RES, payload, { success: false, errorCode: 2004, message: 'Phòng không ở trạng thái chờ hoặc đang đếm ngược.' });
     return;
   }
   const members = await loadMembers(session.supabase!, room.room.id);
@@ -718,68 +716,93 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
     return;
   }
 
-  const countdownSeconds = 3;
-  broadcast(room, Opcode.GAME_START_COUNTDOWN_BC, { seconds: countdownSeconds });
-  await new Promise<void>((resolve) => setTimeout(resolve, countdownSeconds * 1000));
-
-  const players = members.map(({ id, username }) => ({ id, username }));
-  const game = createGame(players);
-  const { data: startedRoom, error } = await session.supabase!.from('rooms')
-    .update({ status: 'playing' })
-    .eq('id', room.room.id)
-    .eq('host_id', session.userId)
-    .eq('status', 'waiting')
-    .select('id')
-    .maybeSingle();
-  if (error || !startedRoom) {
-    reply(session, Opcode.START_GAME_RES, payload, {
-      success: false,
-      errorCode: error ? 5000 : 2004,
-      message: error?.message || 'Phòng đã được bắt đầu hoặc không còn ở trạng thái chờ.'
-    });
-    return;
-  }
-
-  const startedAt = new Date().toISOString();
+  room.starting = true;
   try {
-    await updateGameHistorySession(session.supabase!, room.room.id, {
-      status: 'PLAYING',
-      match_id: game.matchId,
-      started_at: startedAt
-    });
-  } catch (historyError) {
-    const { error: rollbackError } = await session.supabase!.from('rooms')
-      .update({ status: 'waiting' })
-      .eq('id', room.room.id)
-      .eq('status', 'playing');
-    if (rollbackError) console.error('[TCP Start History Rollback Error]:', rollbackError.message);
-    const message = historyError instanceof Error ? historyError.message : 'Không thể lưu lịch sử ván đấu.';
-    reply(session, Opcode.START_GAME_RES, payload, {
-      success: false,
-      errorCode: 5000,
-      message
-    });
-    return;
-  }
+    const countdownSeconds = 3;
+    broadcast(room, Opcode.GAME_START_COUNTDOWN_BC, { seconds: countdownSeconds });
+    await new Promise<void>((resolve) => setTimeout(resolve, countdownSeconds * 1000));
 
-  room.game = game;
-  room.room.status = 'playing';
-  room.members = new Map(members.map((member) => [member.id, member]));
-  room.hostSupabase = session.supabase;
-  reply(session, Opcode.START_GAME_RES, payload, { success: true, matchId: game.matchId });
-  for (const player of players) {
-    const playerSession = room.sessions.get(player.id);
-    if (playerSession) {
-      send(playerSession, Opcode.GAME_DEAL_CARDS_BC, {
-        matchId: game.matchId,
-        firstTurnPlayerId: game.players[game.turnIndex].id,
-        reason: 'Người sở hữu lá 3 Bích (CardID: 0) đi trước.',
-        myCards: game.hands.get(player.id),
-        playerCardCounts: buildPlayerCounts(game)
+    // Kiểm tra lại session & danh sách thành viên sau 3 giây đếm ngược
+    if (room.game || room.room.status !== 'waiting' || !room.sessions.has(session.userId!)) {
+      reply(session, Opcode.START_GAME_RES, payload, {
+        success: false,
+        errorCode: 2004,
+        message: 'Phòng đã thay đổi trạng thái trong lúc đếm ngược.'
       });
+      return;
     }
+
+    const latestMembers = await loadMembers(session.supabase!, room.room.id);
+    const missingAfterCountdown = latestMembers.filter((member) => !room.sessions.has(member.id));
+    const unreadyAfterCountdown = latestMembers.filter((member) => !member.isReady);
+    if (latestMembers.length !== room.room.max_players || missingAfterCountdown.length || unreadyAfterCountdown.length) {
+      const msg = 'Có người chơi đã thoát hoặc bỏ sẵn sàng trong lúc đếm ngược, hủy bắt đầu ván.';
+      broadcast(room, Opcode.SYSTEM_ERROR_NOTIFY, { errorCode: 2004, message: msg });
+      reply(session, Opcode.START_GAME_RES, payload, { success: false, errorCode: 2004, message: msg });
+      return;
+    }
+
+    const players = latestMembers.map(({ id, username }) => ({ id, username }));
+    const game = createGame(players);
+    const { data: startedRoom, error } = await session.supabase!.from('rooms')
+      .update({ status: 'playing' })
+      .eq('id', room.room.id)
+      .eq('host_id', session.userId)
+      .eq('status', 'waiting')
+      .select('id')
+      .maybeSingle();
+    if (error || !startedRoom) {
+      reply(session, Opcode.START_GAME_RES, payload, {
+        success: false,
+        errorCode: error ? 5000 : 2004,
+        message: error?.message || 'Phòng đã được bắt đầu hoặc không còn ở trạng thái chờ.'
+      });
+      return;
+    }
+
+    const startedAt = new Date().toISOString();
+    try {
+      await updateGameHistorySession(session.supabase!, room.room.id, {
+        status: 'PLAYING',
+        match_id: game.matchId,
+        started_at: startedAt
+      });
+    } catch (historyError) {
+      const { error: rollbackError } = await session.supabase!.from('rooms')
+        .update({ status: 'waiting' })
+        .eq('id', room.room.id)
+        .eq('status', 'playing');
+      if (rollbackError) console.error('[TCP Start History Rollback Error]:', rollbackError.message);
+      const message = historyError instanceof Error ? historyError.message : 'Không thể lưu lịch sử ván đấu.';
+      reply(session, Opcode.START_GAME_RES, payload, {
+        success: false,
+        errorCode: 5000,
+        message
+      });
+      return;
+    }
+
+    room.game = game;
+    room.room.status = 'playing';
+    room.members = new Map(latestMembers.map((member) => [member.id, member]));
+    room.hostSupabase = session.supabase;
+    reply(session, Opcode.START_GAME_RES, payload, { success: true, matchId: game.matchId });
+    for (const player of players) {
+      const playerSession = room.sessions.get(player.id);
+      if (playerSession) {
+        send(playerSession, Opcode.GAME_DEAL_CARDS_BC, {
+          matchId: game.matchId,
+          firstTurnPlayerId: game.players[game.turnIndex].id,
+          reason: 'Người sở hữu lá 3 Bích (CardID: 0) đi trước.',
+          myCards: game.hands.get(player.id),
+          playerCardCounts: buildPlayerCounts(game)
+        });
+      }
+    }
+    sendTurn(room);
+  } finally {
+    room.starting = false;
   }
-  sendTurn(room);
 }
 
 async function kickPlayer(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
@@ -952,10 +975,6 @@ async function handlePlay(session: ClientSession, payload: Record<string, unknow
   try {
     const result = playCards(room.game, session.userId!, payload.cards as number[]);
     reply(session, Opcode.PLAY_CARDS_RES, payload, { success: true });
-    if (result.finished) {
-      await finishGame(room);
-      return;
-    }
     broadcast(room, Opcode.PLAY_CARDS_BC, {
       playerId: session.userId,
       cards: result.combination.cards,
@@ -965,6 +984,10 @@ async function handlePlay(session: ClientSession, payload: Record<string, unknow
       playerCardCounts: buildPlayerCounts(room.game),
       timeLimitSeconds: 15
     });
+    if (result.finished) {
+      await finishGame(room);
+      return;
+    }
     sendTurn(room);
   } catch (error) {
     if (error instanceof GameRuleError) {
@@ -1167,7 +1190,7 @@ async function leaveRoom(session: ClientSession, payload: Record<string, unknown
     currentCount: room.sessions.size,
     disconnected: false
   });
-  if (room.game) sendTurn(room);
+  if (room.game && !room.turnTimer) sendTurn(room);
 }
 
 async function handleFrame(session: ClientSession, opcode: number, payload: Record<string, unknown>): Promise<void> {
@@ -1271,7 +1294,7 @@ function attachSocket(socket: Socket): void {
     });
     if (room.game) {
       scheduleForfeit(room, disconnectedUserId);
-      sendTurn(room);
+      if (!room.turnTimer) sendTurn(room);
     }
   });
 

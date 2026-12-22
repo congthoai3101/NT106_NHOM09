@@ -39,6 +39,7 @@ export class GameRuleError extends Error {
   }
 }
 
+// Mã hóa 52 lá bài
 function cardRank(card: number): number {
   return Math.floor(card / 4);
 }
@@ -224,6 +225,41 @@ export function passTurn(game: TienLenGame, playerId: string): {
 
   game.turnIndex = nextIndex;
   return { roundReset: false, nextTurnPlayerId: game.players[nextIndex].id };
+}
+
+/**
+ * Xử lý hết thời gian lượt (15s): tự bỏ lượt nếu đang trong vòng đánh,
+ * hoặc chuyển lượt mở vòng sang người kế tiếp nếu bàn đang trống.
+ */
+export function handleTurnTimeout(game: TienLenGame, playerId: string): {
+  action: 'PASS' | 'SKIP_OPEN';
+  roundReset: boolean;
+  nextTurnPlayerId: string;
+} {
+  const currentPlayer = game.players[game.turnIndex];
+  if (!currentPlayer || currentPlayer.id !== playerId) {
+    throw new GameRuleError(3001, 'Chưa đến lượt của bạn.');
+  }
+
+  if (game.lastPlay && game.lastPlay.playerId !== playerId) {
+    const passResult = passTurn(game, playerId);
+    return { action: 'PASS', ...passResult };
+  }
+
+  // Người mở vòng mới hết giờ: tắt ràng buộc 3 Bích (nếu là lượt đầu) để người kế tiếp đánh được
+  if (game.firstPlay) {
+    game.firstPlay = false;
+  }
+  game.lastPlay = null;
+  game.passedPlayerIds.clear();
+  const nextIndex = nextActiveIndex(game, game.turnIndex);
+  game.turnIndex = nextIndex;
+  game.leaderIndex = nextIndex;
+  return {
+    action: 'SKIP_OPEN',
+    roundReset: false,
+    nextTurnPlayerId: game.players[nextIndex].id
+  };
 }
 
 export function forfeitDisconnectedPlayer(game: TienLenGame, playerId: string): boolean {
