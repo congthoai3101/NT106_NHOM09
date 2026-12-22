@@ -5,15 +5,18 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   buildPlayerCounts,
+  calculateMatchResults,
   createGame,
   forfeitDisconnectedPlayer,
   GamePlayer,
   GameRuleError,
+  getActivePlayers,
   handleTurnTimeout,
   passTurn,
   playCards,
   TienLenGame
 } from './tienLenGame';
+import { getSupabaseAdmin } from './supabaseAdmin';
 import { encodeFrame, FrameDecoder, Opcode } from './tcpProtocol';
 import { getRoomJoinError, getStaleMembershipIds, isSupabaseJwtToken } from './roomRules';
 import {
@@ -364,8 +367,20 @@ async function createRoom(session: ClientSession, payload: Record<string, unknow
     return;
   }
 
+  const adminClient = getSupabaseAdmin();
+  if (!adminClient) {
+    const { error: roomRollbackError } = await client.from('rooms').delete().eq('id', roomId);
+    if (roomRollbackError) console.error('[TCP Room Rollback Error]:', roomRollbackError.message);
+    reply(session, Opcode.CREATE_ROOM_RES, payload, {
+      success: false,
+      errorCode: 5000,
+      message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để lưu lịch sử phòng.'
+    });
+    return;
+  }
+
   try {
-    await createGameHistory(client, {
+    await createGameHistory(adminClient, {
       id: roomId,
       roomCode,
       roomName: null,
@@ -375,7 +390,7 @@ async function createRoom(session: ClientSession, payload: Record<string, unknow
       createdAt: now
     }, session.username || 'Người chơi');
   } catch (error) {
-    const { error: historyRollbackError } = await client.from('game_sessions').delete().eq('id', roomId);
+    const { error: historyRollbackError } = await adminClient.from('game_sessions').delete().eq('id', roomId);
     if (historyRollbackError) console.error('[TCP Room History Rollback Error]:', historyRollbackError.message);
     const { error: roomRollbackError } = await client.from('rooms').delete().eq('id', roomId);
     if (roomRollbackError) console.error('[TCP Room Rollback Error]:', roomRollbackError.message);
@@ -451,9 +466,26 @@ async function joinRoom(session: ClientSession, payload: Record<string, unknown>
           }
         }
 
+        const adminClient = getSupabaseAdmin();
+        if (!adminClient) {
+          if (!alreadyMember) {
+            const { error: rollbackError } = await client.from('room_players')
+              .delete()
+              .eq('room_id', room.id)
+              .eq('player_id', session.userId!);
+            if (rollbackError) console.error('[TCP Join History Rollback Error]:', rollbackError.message);
+          }
+          reply(session, Opcode.JOIN_ROOM_RES, payload, {
+            success: false,
+            errorCode: 5000,
+            message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để lưu lịch sử tham gia phòng.'
+          });
+          return;
+        }
+
         try {
           if (session.userId === room.host_id) {
-            await ensureGameHistorySession(client, {
+            await ensureGameHistorySession(adminClient, {
               id: room.id,
               roomCode: room.room_code,
               roomName: room.name || null,
@@ -463,7 +495,7 @@ async function joinRoom(session: ClientSession, payload: Record<string, unknown>
               createdAt: room.created_at || new Date().toISOString()
             });
           }
-          await upsertGameHistoryPlayer(client, room.id, {
+          await upsertGameHistoryPlayer(adminClient, room.id, {
             playerId: session.userId!,
             username: session.username || 'Người chơi',
             status: 'WAITING'
@@ -615,49 +647,98 @@ function scheduleForfeit(room: RoomRuntime, playerId: string): void {
   room.graceTimers.set(playerId, timer);
 }
 
+/**
+ * Chốt kết thúc ván đấu: kiểm tra hủy ván nếu không còn người online, tính điểm,
+ * gọi RPC finalize_game_match bằng service_role, phát GAME_OVER_BC rồi đóng phòng.
+ */
 async function finishGame(room: RoomRuntime): Promise<void> {
   const game = room.game;
   if (!game) return;
+
+  // Không ai đánh hết bài và không còn active player nào online -> hủy ván (CANCELLED)
+  const hasOnlineActivePlayer = getActivePlayers(game).some((player) => room.sessions.has(player.id));
+  if (game.finishedStandings.length === 0 && !hasOnlineActivePlayer) {
+    await closeRoom(room, 'Tất cả người chơi đã mất kết nối.');
+    return;
+  }
+
   const endedAt = new Date().toISOString();
-  const standings = game.players.map((player) => ({
-    playerId: player.id,
-    placement: game.standings.indexOf(player.id) + 1,
-    title: ['Nhất', 'Nhì', 'Ba', 'Bét'][game.standings.indexOf(player.id)] || 'Bét',
-    pointsEarned: 0,
-    remainingCards: game.hands.get(player.id) || []
-  }));
-  const historyClient = room.hostSupabase;
-  if (!historyClient) {
-    console.error('[TCP Match History Error]: Không có phiên Supabase của chủ phòng để lưu kết quả.');
+  const results = calculateMatchResults(game);
+  const mode = game.players.length === 2 ? '2p' : '4p';
+
+  let persisted = false;
+  const totalPointsByPlayer = new Map<string, number>();
+  const adminClient = getSupabaseAdmin();
+
+  if (!adminClient) {
+    console.error('[TCP Match Finalize Error]: Thiếu supabaseAdmin (SUPABASE_SERVICE_ROLE_KEY).', {
+      roomId: room.room.id,
+      matchId: game.matchId
+    });
   } else {
     try {
-      await updateGameHistorySession(historyClient, room.room.id, {
-        status: 'COMPLETED',
-        match_id: game.matchId,
-        ended_at: endedAt
-      });
-    } catch (error) {
-      console.error('[TCP Match History Error]:', error);
-    }
+      const rpcResults = results.map((result) => ({
+        playerId: result.playerId,
+        username: room.members.get(result.playerId)?.username || result.username,
+        status: result.status,
+        placement: result.placement,
+        pointsEarned: result.pointsEarned
+      }));
 
-    for (const result of standings) {
-      const member = room.members.get(result.playerId);
-      try {
-        await upsertGameHistoryPlayer(historyClient, room.room.id, {
-          playerId: result.playerId,
-          username: member?.username || result.playerId,
-          status: room.forfeitedPlayers.has(result.playerId) || !room.sessions.has(result.playerId)
-            ? 'FORFEIT'
-            : 'FINISHED',
-          placement: result.placement,
-          endedAt
-        });
-      } catch (error) {
-        console.error(`[TCP Player History Error] ${result.playerId}:`, error);
+      const { data, error } = await adminClient.rpc('finalize_game_match', {
+        p_session_id: room.room.id,
+        p_match_id: game.matchId,
+        p_ended_at: endedAt,
+        p_results: rpcResults
+      });
+
+      if (error) throw error;
+
+      persisted = true;
+      const rpcPlayers = Array.isArray((data as { players?: unknown })?.players)
+        ? (data as { players: Array<{ playerId: string; totalPoints: number }> }).players
+        : [];
+      for (const entry of rpcPlayers) {
+        if (typeof entry.playerId === 'string' && typeof entry.totalPoints === 'number') {
+          totalPointsByPlayer.set(entry.playerId, entry.totalPoints);
+        }
       }
+    } catch (error) {
+      // Lỗi DB tạm thời vẫn phát GAME_OVER_BC với persisted: false để client không bị treo
+      console.error('[TCP Match Finalize Error]:', {
+        roomId: room.room.id,
+        matchId: game.matchId,
+        standings: results.map((result) => ({
+          playerId: result.playerId,
+          placement: result.placement,
+          status: result.status,
+          pointsEarned: result.pointsEarned
+        })),
+        error
+      });
     }
   }
-  broadcast(room, Opcode.GAME_OVER_BC, { matchId: game.matchId, endedAt, standings });
+
+  const standings = results.map((result) => ({
+    playerId: result.playerId,
+    username: room.members.get(result.playerId)?.username || result.username,
+    avatarUrl: room.members.get(result.playerId)?.avatarUrl ?? null,
+    placement: result.placement,
+    title: result.title,
+    status: result.status,
+    pointsEarned: result.pointsEarned,
+    totalPoints: persisted ? (totalPointsByPlayer.get(result.playerId) ?? null) : null,
+    remainingCards: result.remainingCards
+  }));
+
+  broadcast(room, Opcode.GAME_OVER_BC, {
+    matchId: game.matchId,
+    mode,
+    endedAt,
+    persisted,
+    standings
+  });
+
   for (const timer of room.graceTimers.values()) clearTimeout(timer);
   room.graceTimers.clear();
   if (room.turnTimer) clearTimeout(room.turnTimer);
@@ -665,14 +746,17 @@ async function finishGame(room: RoomRuntime): Promise<void> {
   room.game = undefined;
   room.forfeitedPlayers.clear();
   room.room.status = 'finished';
-  if (room.hostSupabase) {
-    const { error } = await room.hostSupabase.from('rooms')
+
+  if (adminClient) {
+    const { error } = await adminClient.from('rooms')
       .update({ status: 'finished' })
       .eq('id', room.room.id)
       .eq('status', 'playing');
     if (error) console.error('[TCP Room Finish Persist Error]:', error.message);
   }
-  await closeRoom(room, 'Ván đấu đã kết thúc.');
+
+  // Gắn matchEnded: true để client giữ modal Tổng kết thay vì đá về sảnh
+  await closeRoom(room, 'Ván đấu đã kết thúc.', { matchEnded: true });
 }
 
 async function startGame(session: ClientSession, payload: Record<string, unknown>): Promise<void> {
@@ -761,8 +845,23 @@ async function startGame(session: ClientSession, payload: Record<string, unknown
     }
 
     const startedAt = new Date().toISOString();
+    const adminClient = getSupabaseAdmin();
+    if (!adminClient) {
+      const { error: rollbackError } = await session.supabase!.from('rooms')
+        .update({ status: 'waiting' })
+        .eq('id', room.room.id)
+        .eq('status', 'playing');
+      if (rollbackError) console.error('[TCP Start History Rollback Error]:', rollbackError.message);
+      reply(session, Opcode.START_GAME_RES, payload, {
+        success: false,
+        errorCode: 5000,
+        message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để lưu lịch sử ván đấu.'
+      });
+      return;
+    }
+
     try {
-      await updateGameHistorySession(session.supabase!, room.room.id, {
+      await updateGameHistorySession(adminClient, room.room.id, {
         status: 'PLAYING',
         match_id: game.matchId,
         started_at: startedAt
@@ -1029,61 +1128,69 @@ function handlePass(session: ClientSession, payload: Record<string, unknown>): v
   }
 }
 
-async function closeRoom(room: RoomRuntime, reason: string): Promise<void> {
-  const supabase = room.hostSupabase;
+/**
+ * Đóng phòng đang hoạt động, dọn timer/bộ nhớ, cập nhật lịch sử CANCELLED nếu ván
+ * chưa hoàn tất qua finishGame, xóa khỏi bảng rooms và phát ROOM_CLOSED_BC.
+ */
+async function closeRoom(
+  room: RoomRuntime,
+  reason: string,
+  options?: { matchEnded?: boolean }
+): Promise<void> {
+  const adminClient = getSupabaseAdmin();
   const endedAt = new Date().toISOString();
-  if (supabase) {
+  if (adminClient) {
     if (room.game) {
+      // Còn room.game nghĩa là chưa đi qua finishGame() -> ván bị bỏ dở -> CANCELLED
       try {
-        await updateGameHistorySession(supabase, room.room.id, {
-          status: 'COMPLETED',
+        await updateGameHistorySession(adminClient, room.room.id, {
+          status: 'CANCELLED',
           match_id: room.game.matchId,
           ended_at: endedAt
         });
       } catch (error) {
-        console.error('[TCP Abandoned Match History Error]:', error);
+        console.error('[TCP Cancelled Match History Error]:', error);
       }
 
       for (const player of room.game.players) {
         try {
-          await upsertGameHistoryPlayer(supabase, room.room.id, {
+          await upsertGameHistoryPlayer(adminClient, room.room.id, {
             playerId: player.id,
             username: room.members.get(player.id)?.username || player.username,
             status: 'FORFEIT',
-            placement: room.game.standings.indexOf(player.id) >= 0
-              ? room.game.standings.indexOf(player.id) + 1
-              : null,
+            placement: null,
+            pointsEarned: 0,
             endedAt
           });
         } catch (error) {
-          console.error(`[TCP Abandoned Player History Error] ${player.id}:`, error);
+          console.error(`[TCP Cancelled Player History Error] ${player.id}:`, error);
         }
       }
     } else if (room.room.status !== 'finished') {
       try {
-        await updateGameHistorySession(supabase, room.room.id, {
+        await updateGameHistorySession(adminClient, room.room.id, {
           status: 'CANCELLED',
           ended_at: endedAt
         });
       } catch (error) {
         console.error('[TCP Cancelled Room History Error]:', error);
       }
-      const { error } = await supabase.from('game_session_players')
-        .update({ status: 'CANCELLED', left_at: endedAt })
+      const { error } = await adminClient.from('game_session_players')
+        .update({ status: 'CANCELLED', left_at: endedAt, points_earned: 0 })
         .eq('session_id', room.room.id)
         .neq('status', 'LEFT');
       if (error) console.error('[TCP Cancelled Player History Error]:', error.message);
     }
   } else {
-    console.error('[TCP Room History Error]: Không có phiên Supabase để lưu trạng thái đóng phòng.');
+    console.error('[TCP Room History Error]: Thiếu supabaseAdmin để lưu trạng thái đóng phòng.');
   }
 
   rooms.delete(room.room.id);
   for (const timer of room.graceTimers.values()) clearTimeout(timer);
   room.graceTimers.clear();
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = undefined; }
-  if (supabase) {
-    const { data: deletedRoom, error: roomError } = await supabase.from('rooms')
+  if (adminClient) {
+    const { data: deletedRoom, error: roomError } = await adminClient.from('rooms')
       .delete()
       .eq('id', room.room.id)
       .eq('host_id', room.room.host_id)
@@ -1093,7 +1200,11 @@ async function closeRoom(room: RoomRuntime, reason: string): Promise<void> {
       console.error('[TCP Room Close - delete room error]:', roomError?.message || 'Không tìm thấy phòng để xóa.');
     }
   }
-  broadcast(room, Opcode.ROOM_CLOSED_BC, { roomId: room.room.id, reason });
+  broadcast(room, Opcode.ROOM_CLOSED_BC, {
+    roomId: room.room.id,
+    reason,
+    matchEnded: options?.matchEnded === true
+  });
   for (const [pid, s] of room.sessions) {
     s.roomId = undefined;
     room.sessions.delete(pid);
@@ -1130,8 +1241,19 @@ async function leaveRoom(session: ClientSession, payload: Record<string, unknown
   session.roomId = undefined;
 
   if (!room.game && room.room.status !== 'finished') {
+    const adminClient = getSupabaseAdmin();
+    if (!adminClient) {
+      room.sessions.set(playerId, session);
+      session.roomId = room.room.id;
+      reply(session, Opcode.LEAVE_ROOM_RES, payload, {
+        success: false,
+        message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để lưu lịch sử rời phòng.'
+      });
+      return;
+    }
+
     try {
-      await updateGameHistoryPlayer(session.supabase!, room.room.id, playerId, {
+      await updateGameHistoryPlayer(adminClient, room.room.id, playerId, {
         status: 'LEFT',
         endedAt: new Date().toISOString()
       });
@@ -1151,7 +1273,7 @@ async function leaveRoom(session: ClientSession, payload: Record<string, unknown
       room.sessions.set(playerId, session);
       session.roomId = room.room.id;
       try {
-        await updateGameHistoryPlayer(session.supabase!, room.room.id, playerId, {
+        await updateGameHistoryPlayer(adminClient, room.room.id, playerId, {
           status: 'WAITING',
           endedAt: null
         });

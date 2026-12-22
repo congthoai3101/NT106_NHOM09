@@ -5,6 +5,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { startTcpGameServer } from './game/tcpGameServer';
 import { createGameHistory } from './game/gameHistory';
+import { getSupabaseAdmin } from './game/supabaseAdmin';
 import { error } from 'node:console';
 import { constants } from 'node:buffer';
 
@@ -500,10 +501,23 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
       return;
     }
 
+    const adminClient = getSupabaseAdmin();
+    if (!adminClient) {
+      const { error: rollbackError } = await userSupabase.from('rooms').delete().eq('id', roomId);
+      if (rollbackError) {
+        console.error('[Room Create Rollback Error]:', rollbackError.message);
+      }
+      res.status(500).json({
+        success: false,
+        message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để lưu lịch sử phòng.'
+      });
+      return;
+    }
+
     const hostUsername = typeof req.user.user_metadata?.username === 'string'
       ? req.user.user_metadata.username
       : String(req.user.email || 'Người chơi').split('@')[0];
-    await createGameHistory(userSupabase, {
+    await createGameHistory(adminClient, {
       id: roomId,
       roomCode,
       roomName,
@@ -520,9 +534,12 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
     });
   } catch (error) {
     if (roomCreated) {
-      const { error: historyRollbackError } = await userSupabase.from('game_sessions').delete().eq('id', roomId);
-      if (historyRollbackError) {
-        console.error('[Room History Rollback Error]:', historyRollbackError.message);
+      const adminClient = getSupabaseAdmin();
+      if (adminClient) {
+        const { error: historyRollbackError } = await adminClient.from('game_sessions').delete().eq('id', roomId);
+        if (historyRollbackError) {
+          console.error('[Room History Rollback Error]:', historyRollbackError.message);
+        }
       }
       const { error: rollbackError } = await userSupabase.from('rooms').delete().eq('id', roomId);
       if (rollbackError) {
@@ -534,6 +551,75 @@ app.post('/api/rooms', verifyJwtToken, async (req: AuthenticatedRequest, res: Re
   }
 });
 
+/**
+ * [GET] /api/leaderboard (Protected Route - Cần JWT Bearer Token)
+ * Lấy bảng xếp hạng PvP theo kỳ (week | month | all) qua RPC get_leaderboard.
+ */
+app.get('/api/leaderboard', verifyJwtToken, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  if (!req.user?.id) {
+    res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ.' });
+    return;
+  }
+
+  const adminClient = getSupabaseAdmin();
+  if (!adminClient) {
+    res.status(500).json({
+      success: false,
+      message: 'Server chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để tải bảng xếp hạng.'
+    });
+    return;
+  }
+
+  const rawPeriod = typeof req.query.period === 'string' ? req.query.period : 'all';
+  const period: 'week' | 'month' | 'all' =
+    rawPeriod === 'week' || rawPeriod === 'month' || rawPeriod === 'all' ? rawPeriod : 'all';
+
+  const parsedLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
+
+  const parsedOffset = Number.parseInt(String(req.query.offset ?? '0'), 10);
+  const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
+
+  try {
+    const { data, error } = await adminClient.rpc('get_leaderboard', {
+      p_period: period,
+      p_limit: limit,
+      p_offset: offset,
+      p_requester_id: req.user.id
+    });
+
+    if (error) {
+      res.status(500).json({
+        success: false,
+        message: `Không thể tải bảng xếp hạng: ${error.message}`
+      });
+      return;
+    }
+
+    const payload = (data && typeof data === 'object' ? data : {}) as {
+      entries?: unknown[];
+      me?: unknown;
+    };
+
+    res.status(200).json({
+      success: true,
+      data: {
+        period,
+        season: '01',
+        entries: Array.isArray(payload.entries) ? payload.entries : [],
+        me: payload.me ?? null
+      }
+    });
+  } catch (err) {
+    console.error('[Leaderboard Error]:', err);
+    res.status(500).json({ success: false, message: 'Lỗi máy chủ khi tải bảng xếp hạng.' });
+  }
+});
+
+/**
+ * [GET] /api/history/mine (Protected Route - Cần JWT Bearer Token)
+ * Lấy danh sách lịch sử các phòng/ván đấu của người chơi hiện tại kèm điểm đạt được.
+ */
 app.get('/api/history/mine', verifyJwtToken, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   if (!req.user?.id) {
     res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ.' });
@@ -549,7 +635,7 @@ app.get('/api/history/mine', verifyJwtToken, async (req: AuthenticatedRequest, r
   try {
     const { data: playerHistory, error: playerError } = await userSupabase
       .from('game_session_players')
-      .select('session_id, status, placement, joined_at')
+      .select('session_id, status, placement, points_earned, joined_at')
       .eq('player_id', req.user.id)
       .order('joined_at', { ascending: false })
       .limit(100);
@@ -594,7 +680,8 @@ app.get('/api/history/mine', verifyJwtToken, async (req: AuthenticatedRequest, r
         startedAt: session.started_at,
         endedAt: session.ended_at,
         resultStatus: player.status,
-        placement: player.placement
+        placement: player.placement,
+        pointsEarned: typeof player.points_earned === 'number' ? player.points_earned : 0
       }];
     });
 
@@ -709,6 +796,7 @@ app.listen(PORT, () => {
   console.log(`🔓 [LOGIN]        : POST http://localhost:${PORT}/api/auth/login`);
   console.log(`🛡️ [PROFILE ME]   : GET  http://localhost:${PORT}/api/profile/me`);
   console.log(`🏠 [CREATE ROOM]  : POST http://localhost:${PORT}/api/rooms`);
+  console.log(`🏆 [LEADERBOARD]  : GET  http://localhost:${PORT}/api/leaderboard`);
   console.log(`====================================================`);
 });
 

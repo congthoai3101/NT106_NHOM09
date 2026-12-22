@@ -53,7 +53,36 @@ interface ElectronAuthAPI {
     endedAt: string | null;
     resultStatus: string;
     placement: number | null;
+    pointsEarned: number;
   }>>;
+  getLeaderboard: (
+    period?: 'week' | 'month' | 'all',
+    limit?: number,
+    offset?: number
+  ) => Promise<{
+    period: 'week' | 'month' | 'all';
+    season: string;
+    entries: Array<{
+      rank: number;
+      playerId: string;
+      username: string;
+      avatarUrl: string | null;
+      matchesPlayed: number;
+      matchesWon: number;
+      winRate: number;
+      totalPoints: number;
+    }>;
+    me: {
+      rank: number;
+      playerId: string;
+      username: string;
+      avatarUrl: string | null;
+      matchesPlayed: number;
+      matchesWon: number;
+      winRate: number;
+      totalPoints: number;
+    } | null;
+  }>;
   joinGameRoom: (roomCode: string) => Promise<{ success: boolean; message?: string; room?: Record<string, unknown> }>;
   updateGameToken: (accessToken: string) => Promise<void>;
   setGameReady: (isReady: boolean) => Promise<Record<string, unknown>>;

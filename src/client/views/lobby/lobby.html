@@ -191,16 +191,32 @@
       <section class="feature-screen ranking-screen" data-screen="leaderboard" hidden>
         <div class="feature-heading">
           <button class="back-link" type="button" data-screen-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Quay lại sảnh</span></button>
-          <h1>Bảng xếp hạng</h1>
-          <p>Thành tích được cập nhật từ các ván đấu đã lưu.</p>
+          <div class="ranking-heading-row">
+            <div>
+              <h1>Bảng xếp hạng</h1>
+              <p>Thành tích được tính từ các ván PvP đã hoàn thành.</p>
+            </div>
+            <button class="secondary-button" id="refreshLeaderboardButton" type="button">Làm mới</button>
+          </div>
         </div>
         <div class="ranking-toolbar">
-          <div class="ranking-period"><button class="period-button selected" type="button">Tuần này</button><button class="period-button" type="button">Tháng này</button><button class="period-button" type="button">Toàn thời gian</button></div>
+          <div class="ranking-period" role="group" aria-label="Lọc theo thời gian">
+            <button class="period-button" type="button" data-period="week">Tuần này</button>
+            <button class="period-button" type="button" data-period="month">Tháng này</button>
+            <button class="period-button selected" type="button" data-period="all">Toàn thời gian</button>
+          </div>
           <div class="ranking-season">Mùa giải <strong>01</strong></div>
         </div>
         <div class="ranking-table-card">
-          <div class="ranking-columns"><span>Hạng</span><span>Người chơi</span><span>Số trận</span><span>Tỉ lệ thắng</span><span>Điểm</span></div>
-          <div class="ranking-empty"><strong>Chưa có bảng xếp hạng</strong><p>Thành tích sẽ xuất hiện khi hệ thống lưu lịch sử trận đấu.</p></div>
+          <div class="ranking-table-scroll">
+            <div class="ranking-table-inner">
+              <div class="ranking-columns" aria-hidden="true"><span>Hạng</span><span>Người chơi</span><span>Số trận</span><span>Tỉ lệ thắng</span><span>Điểm</span></div>
+              <div class="ranking-list" id="rankingList" aria-live="polite">
+                <div class="ranking-state"><strong>Đang tải bảng xếp hạng...</strong></div>
+              </div>
+              <div class="ranking-me-pin" id="rankingMePin" hidden></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -210,13 +226,13 @@
           <div class="history-heading-row">
             <div>
               <h1>Lịch sử trận đấu</h1>
-              <p>Kết quả ván đấu, phòng bị hủy và lần rời phòng của bạn.</p>
+              <p>Kết quả ván đấu, điểm đạt được, phòng bị hủy và lần rời phòng của bạn.</p>
             </div>
             <button class="secondary-button" id="refreshHistoryButton" type="button">Làm mới</button>
           </div>
         </div>
         <div class="history-columns" aria-hidden="true">
-          <span>Phòng</span><span>Mã phòng</span><span>Kết quả</span><span>Thứ hạng</span><span>Thời gian chơi</span>
+          <span>Phòng</span><span>Mã phòng</span><span>Kết quả</span><span>Thứ hạng</span><span class="history-col-points">Điểm</span><span class="history-col-time">Thời gian chơi</span>
         </div>
         <div class="history-list" id="historyList" aria-live="polite">
           <div class="history-state"><strong>Đang tải lịch sử...</strong></div>
@@ -322,6 +338,42 @@
       </button>
     </div>
   </template>
+
+  <div class="modal-backdrop game-over-backdrop" id="gameOverModal" hidden>
+    <div class="modal game-over-modal" role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
+      <div class="game-over-header">
+        <div>
+          <h2 id="gameOverTitle">Kết thúc ván đấu</h2>
+          <p id="gameOverSubtitle">Đang tổng hợp kết quả...</p>
+        </div>
+        <span class="game-over-meta-pill">Phòng đã đóng tự động</span>
+      </div>
+      <div class="game-over-warning" id="gameOverPersistWarning" role="status" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span>Chưa lưu được điểm lên máy chủ, vui lòng kiểm tra lại lịch sử sau.</span>
+      </div>
+      <div class="game-over-table-wrap">
+        <table class="game-over-table">
+          <thead>
+            <tr>
+              <th class="col-rank">Hạng</th>
+              <th>Người chơi</th>
+              <th class="col-status">Trạng thái</th>
+              <th>Bài còn lại</th>
+              <th class="col-num">Điểm</th>
+              <th class="col-num">Tổng điểm</th>
+            </tr>
+          </thead>
+          <tbody id="gameOverStandings"></tbody>
+        </table>
+      </div>
+      <div class="modal-actions game-over-actions">
+        <button class="secondary-button" type="button" id="gameOverHistoryButton">Xem lịch sử</button>
+        <button class="secondary-button" type="button" id="gameOverLeaderboardButton">Xem bảng xếp hạng</button>
+        <button class="primary-button" type="button" id="gameOverLobbyButton">Về sảnh</button>
+      </div>
+    </div>
+  </div>
 
   <div class="room-closed-banner" id="roomClosedBanner" role="alert" aria-live="assertive" hidden>
     <svg class="room-closed-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>

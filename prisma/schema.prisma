@@ -20,6 +20,7 @@ model Profile {
   roomPlayers RoomPlayer[]
   chatLogs    ChatLog[]
   gameHistory GameSessionPlayer[]
+  ranking     Ranking?
 
   @@map("profiles")
 }
@@ -83,6 +84,7 @@ model GameSession {
   players   GameSessionPlayer[]
 
   @@index([createdAt(sort: Desc)])
+  @@index([status, endedAt(sort: Desc)])
   @@map("game_sessions")
 }
 
@@ -90,14 +92,28 @@ model GameSessionPlayer {
   sessionId String   @map("session_id") @db.Uuid
   playerId  String   @map("player_id") @db.Uuid
   username  String   @db.VarChar(50)
-  status    String   @default("WAITING") @db.VarChar(20)
-  placement Int?     @db.SmallInt
-  joinedAt  DateTime @default(now()) @map("joined_at") @db.Timestamptz
-  leftAt    DateTime? @map("left_at") @db.Timestamptz
-  session   GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  player    Profile @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  status       String   @default("WAITING") @db.VarChar(20)
+  placement    Int?     @db.SmallInt
+  pointsEarned Int      @default(0) @map("points_earned")
+  joinedAt     DateTime @default(now()) @map("joined_at") @db.Timestamptz
+  leftAt       DateTime? @map("left_at") @db.Timestamptz
+  session      GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  player       Profile @relation(fields: [playerId], references: [id], onDelete: Cascade)
 
   @@id([sessionId, playerId])
   @@index([playerId, joinedAt(sort: Desc)])
   @@map("game_session_players")
+}
+
+// Bảng tổng hợp xếp hạng toàn thời gian (cập nhật nguyên tử qua RPC finalize_game_match)
+model Ranking {
+  playerId      String   @id @map("player_id") @db.Uuid
+  totalPoints   Int      @default(0) @map("total_points")
+  matchesPlayed Int      @default(0) @map("matches_played")
+  matchesWon    Int      @default(0) @map("matches_won")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  player        Profile  @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@index([totalPoints(sort: Desc), matchesWon(sort: Desc), matchesPlayed(sort: Asc), updatedAt(sort: Asc)])
+  @@map("rankings")
 }
