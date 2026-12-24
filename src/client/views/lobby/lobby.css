@@ -808,3 +808,148 @@ h3,
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   .toast.visible { animation: none; }
 }
+/* Cải thiện UI bàn chơi & Thả cảm xúc (React)
+
+/* 1. Bọc avatar để gắn bong bóng cảm xúc */
+.seat-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 2. Viền sáng xanh ngọc / vàng gold cho người chơi ĐANG TỚI LƯỢT */
+.table-seat.active-turn .table-avatar {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 18px rgba(217, 173, 103, 0.75);
+  border-color: var(--accent-hover);
+  transform: scale(1.06);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* 3. Hiển thị số lá bài còn lại của đối thủ */
+.seat-card-count {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(8, 25, 20, 0.85);
+  border: 1px solid var(--border-strong);
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 4. Nhãn trạng thái "Bỏ lượt" */
+.seat-status-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  border: 1px solid rgba(229, 107, 107, 0.55);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+/* 5. Khu vực bài vừa đánh ở giữa bàn & đồng hồ đếm ngược lượt */
+.played-cards-area {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: -18px;
+  min-height: 76px;
+  margin: 8px 0;
+}
+
+.turn-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 3px 10px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent-hover);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 6. Thanh nút thả cảm xúc (React Bar) */
+.react-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.react-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 18px;
+  line-height: 1;
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.react-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--accent);
+  transform: scale(1.16);
+}
+
+.react-btn:active {
+  transform: scale(0.94);
+}
+
+/* 7. Bong bóng cảm xúc bay lên cạnh avatar */
+.react-bubble {
+  position: absolute;
+  top: -16px;
+  right: -14px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(14, 33, 27, 0.92);
+  border: 1px solid var(--accent);
+  font-size: 20px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  animation: react-pop-fade 2.5s ease forwards;
+}
+
+@keyframes react-pop-fade {
+  0% { opacity: 0; transform: scale(0.4) translateY(6px); }
+  15% { opacity: 1; transform: scale(1.2) translateY(0); }
+  75% { opacity: 1; transform: scale(1) translateY(-4px); }
+  100% { opacity: 0; transform: scale(0.85) translateY(-18px); }
+}
+
+/* 8. Hiệu ứng chọn lá bài trên tay (nhô lên rõ ràng) */
+.hand-cards .playing-card:hover {
+  transform: translateY(-10px);
+}
+
+.hand-cards .playing-card.selected {
+  transform: translateY(-20px);
+  border-color: var(--accent);
+  box-shadow: 0 0 14px rgba(217, 173, 103, 0.8);
+}
+
+[hidden] {
+  display: none !important;
+}
