@@ -157,21 +157,70 @@
         <div class="game-table-wrap">
           <div class="game-table">
             <div class="table-felt">
-              <div class="table-seat table-seat-top"><span class="table-avatar">＋</span><strong>Chờ người chơi</strong><small>Vị trí 2</small></div>
-              <div class="table-seat table-seat-left" data-room-seat="3"><span class="table-avatar">＋</span><strong>Chờ người chơi</strong><small>Vị trí 3</small></div>
+              <div class="table-seat table-seat-top" data-room-seat="2">
+                <div class="seat-avatar-wrap">
+                  <span class="table-avatar">＋</span>
+                  <span class="react-bubble" data-react-seat="2" hidden></span>
+                </div>
+                <strong>Chờ người chơi</strong>
+                <small>Vị trí 2</small>
+                <span class="seat-card-count" data-card-count="2" hidden>0 lá</span>
+                <span class="seat-status-badge" data-status-seat="2" hidden>Bỏ lượt</span>
+              </div>
+
+              <div class="table-seat table-seat-left" data-room-seat="3">
+                <div class="seat-avatar-wrap">
+                  <span class="table-avatar">＋</span>
+                  <span class="react-bubble" data-react-seat="3" hidden></span>
+                </div>
+                <strong>Chờ người chơi</strong>
+                <small>Vị trí 3</small>
+                <span class="seat-card-count" data-card-count="3" hidden>0 lá</span>
+                <span class="seat-status-badge" data-status-seat="3" hidden>Bỏ lượt</span>
+              </div>
+
               <div class="table-center">
                 <span class="table-suit">♠</span>
                 <strong id="gameStatusText">Đang chờ kết nối</strong>
                 <small id="gameTableCards">Ván bài sẽ bắt đầu khi có phòng hoạt động</small>
+                <div class="played-cards-area" id="playedCardsArea" hidden></div>
+                <div class="turn-timer-pill" id="turnTimerPill" hidden>20s</div>
                 <div class="deck-back"><span>♠</span><i>Tiến Lên</i></div>
               </div>
-              <div class="table-seat table-seat-right" data-room-seat="4"><span class="table-avatar">＋</span><strong>Chờ người chơi</strong><small>Vị trí 4</small></div>
-              <div class="table-seat table-seat-bottom"><span class="table-avatar" id="tableSelfAvatar">B</span><strong id="tableSelfName">Bạn</strong><small>Bạn · Vị trí 1</small></div>
+
+              <div class="table-seat table-seat-right" data-room-seat="4">
+                <div class="seat-avatar-wrap">
+                  <span class="table-avatar">＋</span>
+                  <span class="react-bubble" data-react-seat="4" hidden></span>
+                </div>
+                <strong>Chờ người chơi</strong>
+                <small>Vị trí 4</small>
+                <span class="seat-card-count" data-card-count="4" hidden>0 lá</span>
+                <span class="seat-status-badge" data-status-seat="4" hidden>Bỏ lượt</span>
+              </div>
+
+              <div class="table-seat table-seat-bottom" data-room-seat="1">
+                <div class="seat-avatar-wrap">
+                  <span class="table-avatar" id="tableSelfAvatar">B</span>
+                  <span class="react-bubble" data-react-seat="1" hidden></span>
+                </div>
+                <strong id="tableSelfName">Bạn</strong>
+                <small>Bạn · Vị trí 1</small>
+                <span class="seat-status-badge" data-status-seat="1" hidden>Bỏ lượt</span>
+              </div>
             </div>
           </div>
         </div>
+
         <div class="game-controls">
           <div class="hand-caption"><strong>Bài của bạn</strong><span id="handStatus">Chưa có ván đang diễn ra</span></div>
+          <div class="react-bar" id="reactBar" aria-label="Thả cảm xúc">
+            <button class="react-btn" type="button" data-emoji="😂" title="Cười">😂</button>
+            <button class="react-btn" type="button" data-emoji="😭" title="Khóc">😭</button>
+            <button class="react-btn" type="button" data-emoji="😡" title="Giận">😡</button>
+            <button class="react-btn" type="button" data-emoji="❤️" title="Thả tim">❤️</button>
+            <button class="react-btn" type="button" data-emoji="👍" title="Tuyệt vời">👍</button>
+          </div>
           <div class="turn-actions"><button class="secondary-button" id="passTurnButton" type="button" disabled>Bỏ lượt</button><button class="primary-button" id="playCardsButton" type="button" disabled>Đánh bài</button></div>
           <div class="hand-placeholder" id="handPlaceholder"><span>♧</span>Bài sẽ được chia khi máy chủ bắt đầu ván chơi</div>
           <div class="hand-cards" id="handCards" hidden></div>
