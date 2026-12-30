@@ -63,7 +63,7 @@ export class GameRuleError extends Error {
   }
 }
 
-// Mã hóa 52 lá bài
+// Mã hóa 52 lá bài ( bo qua chat cua bai )
 function cardRank(card: number): number {
   return Math.floor(card / 4);
 }
@@ -72,43 +72,48 @@ function cardSuit(card: number): number {
   return card % 4;
 }
 
+// Ham nhan dien va chuan hoa to hop bai, kiem tra xem bai dinh danh co hop le khong va co du manh de thang duoc bai hien tai tren ban khong.
 export function classifyCards(cards: number[]): Combination | null {
+  // validate dau vao: card phai khong rong, do dai toi da 13, chua cac gia tri nguyen tu 0 den 51 tuong trung cho 51 la bai 
   if (!cards.length || cards.length > 13 ||
-      cards.some((card) => !Number.isInteger(card) || card < 0 || card > 51) ||
-      new Set(cards).size !== cards.length) return null;
+    cards.some((card) => !Number.isInteger(card) || card < 0 || card > 51) ||
+    new Set(cards).size !== cards.length) return null;
 
+  // sap xep bai theo thu tu nho->lon
+  // dong thoi lay la cuoi cung lam suc manh
   const sorted = [...cards].sort((a, b) => a - b);
-  const ranks = sorted.map(cardRank);
-  const counts = new Map<number, number>();
-  ranks.forEach((rank) => counts.set(rank, (counts.get(rank) || 0) + 1));
-  const uniqueRanks = [...counts.keys()].sort((a, b) => a - b);
-  const strength = (rank: number): number =>
-    rank * 4 + Math.max(...sorted.filter((card) => cardRank(card) === rank).map(cardSuit));
+  const highCard = sorted[sorted.length - 1];
 
-  if (sorted.length === 1) return { type: 'SINGLE', cards: sorted, strength: sorted[0] };
-  if (counts.size === 1) {
-    const rank = uniqueRanks[0];
-    if (sorted.length === 2) return { type: 'PAIR', cards: sorted, strength: strength(rank) };
-    if (sorted.length === 3) return { type: 'TRIPLE', cards: sorted, strength: strength(rank) };
-    if (sorted.length === 4) return { type: 'FOUR_OF_A_KIND', cards: sorted, strength: strength(rank) };
+  // xac dinh bai tren tay thuoc nhom bai nao, tam thoi bo qua chat bai
+  const rankCounts = new Map<number, number>();
+  for (const card of sorted) {
+    const rank = cardRank(card);
+    rankCounts.set(rank, (rankCounts.get(rank) ?? 0) + 1);
+  }
+  const uniqueRanks = [...rankCounts.keys()];
+
+  if (sorted.length === 1) return { type: 'SINGLE', cards: sorted, strength: highCard };
+  if (rankCounts.size === 1) { // moi la bai deu giong nhau => doi, ba la, tu quy
+    if (sorted.length === 2) return { type: 'PAIR', cards: sorted, strength: highCard };
+    if (sorted.length === 3) return { type: 'TRIPLE', cards: sorted, strength: highCard };
+    if (sorted.length === 4) return { type: 'FOUR_OF_A_KIND', cards: sorted, strength: highCard };
     return null;
   }
 
-  if (sorted.length >= 3 && uniqueRanks.length === sorted.length &&
-      uniqueRanks[uniqueRanks.length - 1] < 12 &&
-      uniqueRanks.every((rank, index) => index === 0 || rank === uniqueRanks[index - 1] + 1)) {
-    const highRank = uniqueRanks[uniqueRanks.length - 1];
-    return { type: 'STRAIGHT', cards: sorted, strength: strength(highRank) };
+  const isConsecutive = uniqueRanks.every((rank, i) => i === 0 || rank === uniqueRanks[i - 1] + 1); // co lien nhau khong ( xet dây )
+  const hasNoTwo = uniqueRanks[uniqueRanks.length - 1] < 12; // co heo trong do khong?
+
+  if (sorted.length >= 3 && uniqueRanks.length === sorted.length && isConsecutive && hasNoTwo) {
+    return { type: 'STRAIGHT', cards: sorted, strength: highCard };
   }
 
   if ((sorted.length === 6 || sorted.length === 8) &&
-      [...counts.values()].every((count) => count === 2) &&
-      uniqueRanks.every((rank, index) => index === 0 || rank === uniqueRanks[index - 1] + 1)) {
-    const highRank = uniqueRanks[uniqueRanks.length - 1];
+    [...rankCounts.values()].every((count) => count === 2) &&
+    isConsecutive && hasNoTwo) {
     return {
       type: sorted.length === 6 ? 'THREE_PAIRS_CHAIN' : 'FOUR_PAIRS_CHAIN',
       cards: sorted,
-      strength: strength(highRank)
+      strength: highCard
     };
   }
   return null;
