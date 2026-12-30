@@ -20,6 +20,40 @@ export interface Combination {
   strength: number;
 }
 
+export interface PublicCombo {
+  readonly type: CombinationType;
+  readonly cards: readonly number[];
+  readonly length: number;
+  readonly highCard: number;
+}
+
+export type PassReason = 'MANUAL' | 'TIMEOUT';
+
+export type PublicAction =
+  | {
+      readonly type: 'PLAY';
+      readonly playerId: string;
+      readonly combo: PublicCombo;
+      readonly turnNumber: number; // bộ đếm hành động tăng dần (dùng cho time decay)
+    }
+  | {
+      readonly type: 'PASS';
+      readonly playerId: string;
+      readonly passedCombo: PublicCombo;
+      readonly reason: PassReason;
+      readonly turnNumber: number;
+    };
+
+export function toPublicCombo(combination: Combination): PublicCombo {
+  const cards = [...combination.cards];
+  return {
+    type: combination.type,
+    cards,
+    length: cards.length,
+    highCard: cards[cards.length - 1]
+  };
+}
+
 // Trạng thái ván đấu
 export interface TienLenGame {
   matchId: string;
@@ -31,6 +65,7 @@ export interface TienLenGame {
   passedPlayerIds: Set<string>;
   finishedStandings: string[]; // nguoi choi danh het bai hop le.
   forfeitedStandings: string[]; // nguoi choi bo cuoc
+  publicHistory: PublicAction[]; // lịch sử công khai append-only phục vụ Bot Khó
   firstPlay: boolean;
 }
 
@@ -170,6 +205,7 @@ export function createGame(players: GamePlayer[], deck = shuffledDeck()): TienLe
     passedPlayerIds: new Set(),
     finishedStandings: [],
     forfeitedStandings: [],
+    publicHistory: [],
     firstPlay: true
   };
 }
@@ -246,6 +282,12 @@ export function playCards(game: TienLenGame, playerId: string, cards: number[]):
   game.lastPlay = { playerId, combination };
   game.passedPlayerIds.clear();
   game.firstPlay = false;
+  game.publicHistory.push({
+    type: 'PLAY',
+    playerId,
+    combo: toPublicCombo(combination),
+    turnNumber: game.publicHistory.length
+  });
 
   // Ghi nhận người chơi đánh hết bài hợp lệ theo đúng thứ tự về đích
   if (game.hands.get(playerId)?.length === 0 && !game.finishedStandings.includes(playerId)) {
@@ -258,7 +300,7 @@ export function playCards(game: TienLenGame, playerId: string, cards: number[]):
   return { combination, finished, nextTurnPlayerId: game.players[game.turnIndex].id };
 }
 
-export function passTurn(game: TienLenGame, playerId: string): {
+export function passTurn(game: TienLenGame, playerId: string, reason: PassReason = 'MANUAL'): {
   roundReset: boolean;
   nextTurnPlayerId: string;
 } {
@@ -268,6 +310,13 @@ export function passTurn(game: TienLenGame, playerId: string): {
     throw new GameRuleError(3006, 'Người mở vòng mới không được bỏ lượt.');
   }
 
+  game.publicHistory.push({
+    type: 'PASS',
+    playerId,
+    passedCombo: toPublicCombo(game.lastPlay.combination),
+    reason,
+    turnNumber: game.publicHistory.length
+  });
   game.passedPlayerIds.add(playerId);
   const nextIndex = nextActiveIndex(game, game.turnIndex);
   const activeOpponents = game.players.filter((entry) =>
@@ -306,7 +355,7 @@ export function handleTurnTimeout(game: TienLenGame, playerId: string): {
   }
 
   if (game.lastPlay && game.lastPlay.playerId !== playerId) {
-    const passResult = passTurn(game, playerId);
+    const passResult = passTurn(game, playerId, 'TIMEOUT');
     return { action: 'PASS', ...passResult };
   }
 
