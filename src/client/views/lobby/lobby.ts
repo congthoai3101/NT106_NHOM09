@@ -302,11 +302,23 @@ document.addEventListener('DOMContentLoaded', () => {
     renderChatMessages();
   }
 
+  const REACT_EMOJIS = new Set(['😂', '😭', '😡', '❤️', '👍']);
+
   function appendRoomChatMessage(value: unknown): void {
     if (!currentRoom || !isRoomChatMessage(value) || roomChatMessages.some((message) => message.id === value.id)) return;
     roomChatMessages.push(value);
     if (roomChatMessages.length > 100) roomChatMessages.shift();
     renderChatMessages();
+
+    // Khi người chơi khác gửi emoji cảm xúc -> bật bong bóng trên đúng ghế của người đó
+    const trimmed = value.message.trim();
+    if (REACT_EMOJIS.has(trimmed) && value.senderId !== currentUserId) {
+      const senderSeat = document.querySelector<HTMLElement>(`.table-seat[data-player-id="${value.senderId}"]`);
+      const seatNumber = Number(senderSeat?.dataset.roomSeat);
+      if (seatNumber) {
+        showPlayerReaction(seatNumber, trimmed);
+      }
+    }
   }
 
   let roomClosedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -885,19 +897,45 @@ document.addEventListener('DOMContentLoaded', () => {
     const felt = document.querySelector<HTMLElement>('.table-felt');
     if (!felt) return;
     felt.querySelectorAll<HTMLElement>('.table-seat:not(.table-seat-bottom)').forEach((seat) => seat.remove());
+
+    // Đảm bảo ghế của mình (vị trí 1) có playerId để nhận diện
+    const selfSeat = felt.querySelector<HTMLElement>('.table-seat-bottom');
+    if (selfSeat) {
+      selfSeat.dataset.playerId = currentUserId;
+      selfSeat.dataset.roomSeat = '1';
+    }
+
     const opponents = room.players.filter((player) => player.id !== currentUserId);
     const positions = ['table-seat-top', 'table-seat-left', 'table-seat-right'];
+    const seatNumbers = [2, 3, 4];
+
     opponents.forEach((player, index) => {
+      const seatNumber = seatNumbers[index];
       const seat = document.createElement('div');
       seat.className = `table-seat ${positions[index]}`;
+      seat.dataset.roomSeat = String(seatNumber);
+      seat.dataset.playerId = player.id;
+
+      const avatarWrap = document.createElement('div');
+      avatarWrap.className = 'seat-avatar-wrap';
+
       const avatar = document.createElement('span');
       avatar.className = 'table-avatar';
       avatar.textContent = player.username.slice(0, 1).toLocaleUpperCase('vi');
+
+      const reactBubble = document.createElement('span');
+      reactBubble.className = 'react-bubble';
+      reactBubble.dataset.reactSeat = String(seatNumber);
+      reactBubble.hidden = true;
+
+      avatarWrap.append(avatar, reactBubble);
+
       const name = document.createElement('strong');
       name.textContent = player.username;
       const detail = document.createElement('small');
       detail.textContent = `${room.status === 'PLAYING' ? `Còn ${playerCardCounts[player.id] ?? 13} lá · ` : ''}${player.id === currentTurnPlayerId ? 'Đến lượt' : 'Đối thủ'}`;
-      seat.append(avatar, name, detail);
+
+      seat.append(avatarWrap, name, detail);
       felt.append(seat);
     });
   }
@@ -1634,7 +1672,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   profileButton.addEventListener('click', (event) => {
     event.stopPropagation();
-    setProfileMenu(profileMenu.hidden);
+    setProfileMenu(Boolean(profileMenu.hidden));
   });
   document.addEventListener('click', (event) => {
     if (!profileMenu.hidden && !profileMenu.contains(event.target as Node)) setProfileMenu(false);
@@ -1665,6 +1703,65 @@ document.addEventListener('DOMContentLoaded', () => {
       event.preventDefault();
       friendSearch.focus();
     }
+  });
+
+  // Phần của Nam: Thả cảm xúc (React) & Hiển thị hiệu ứng bàn chơi
+  function showPlayerReaction(seatNumber: number, emoji: string): void {
+    const bubble = document.querySelector<HTMLElement>(`.react-bubble[data-react-seat="${seatNumber}"]`);
+    if (!bubble) return;
+
+    bubble.textContent = emoji;
+    bubble.hidden = false;
+    bubble.style.animation = 'none';
+    void bubble.offsetWidth;
+    bubble.style.animation = 'react-pop-fade 2.5s ease forwards';
+
+    setTimeout(() => {
+      bubble.hidden = true;
+    }, 2500);
+  }
+
+  function updateSeatTurnHighlight(activeSeatNumber: number): void {
+    document.querySelectorAll<HTMLElement>('.table-seat[data-room-seat]').forEach((seat) => {
+      seat.classList.toggle('active-turn', Number(seat.dataset.roomSeat) === activeSeatNumber);
+    });
+  }
+
+  function updateSeatCardCount(seatNumber: number, count: number): void {
+    const badge = document.querySelector<HTMLElement>(`.seat-card-count[data-card-count="${seatNumber}"]`);
+    if (!badge) return;
+    badge.textContent = `${count} lá`;
+    badge.hidden = count <= 0;
+  }
+
+  function setSeatPassedStatus(seatNumber: number, passed: boolean): void {
+    const badge = document.querySelector<HTMLElement>(`.seat-status-badge[data-status-seat="${seatNumber}"]`);
+    if (!badge) return;
+    badge.hidden = !passed;
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.react-btn[data-emoji]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const emoji = btn.dataset.emoji;
+      if (!emoji) return;
+      // Hiển thị ngay bong bóng cảm xúc ở ghế của mình (vị trí 1)
+      showPlayerReaction(1, emoji);
+      // Gửi qua chat phòng để mọi người thấy ngay lập tức
+      const chatInput = document.getElementById('chatMessageInput') as HTMLInputElement | null;
+      const chatForm = document.getElementById('chatForm') as HTMLFormElement | null;
+      if (chatInput && chatForm && !chatInput.disabled) {
+        chatInput.value = emoji;
+        chatForm.requestSubmit();
+      }
+    });
+  });
+
+  // Gắn ra window để dễ gọi hoặc test trực tiếp
+  Object.assign(window, {
+    showPlayerReaction,
+    updateSeatTurnHighlight,
+    updateSeatCardCount,
+    setSeatPassedStatus
   });
 });
 
